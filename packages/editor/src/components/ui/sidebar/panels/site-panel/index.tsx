@@ -189,7 +189,7 @@ const PropertyLineSection = memo(function PropertyLineSection() {
       <div className="absolute top-0 bottom-0 left-[21px] w-px bg-border/50" />
 
       {/* Header */}
-      <div className="relative flex items-center justify-between py-2 pr-3 pl-10">
+      <div className="relative flex items-center justify-between py-2 pe-3 ps-10">
         {/* Horizontal branch line */}
         <div className="absolute top-1/2 left-[21px] h-px w-4 bg-border/50" />
 
@@ -211,7 +211,7 @@ const PropertyLineSection = memo(function PropertyLineSection() {
       </div>
 
       {/* Measurements */}
-      <div className="relative flex gap-3 pr-3 pb-2 pl-10">
+      <div className="relative flex gap-3 pe-3 pb-2 ps-10">
         <div className="text-muted-foreground text-xs">
           {i18n._({ id: 'editor.sidebar.panels.sitePanel.area', message: 'Area:' })}{' '}
           <span className="text-foreground">
@@ -228,11 +228,11 @@ const PropertyLineSection = memo(function PropertyLineSection() {
 
       {/* Vertex list (shown when editing) */}
       {isEditing && (
-        <div className="relative pr-3 pb-2 pl-10">
+        <div className="relative pe-3 pb-2 ps-10">
           <div className="flex flex-col gap-1">
             {points.map((point, index) => (
               <div className="flex items-center gap-1.5 text-xs" key={index}>
-                <span className="w-4 shrink-0 text-right text-muted-foreground">{index + 1}</span>
+                <span className="w-4 shrink-0 text-end text-muted-foreground">{index + 1}</span>
                 <label className="shrink-0 text-muted-foreground">X</label>
                 <input
                   className="w-16 rounded border border-border/50 bg-accent/50 px-1.5 py-0.5 text-foreground text-xs focus:border-primary focus:outline-none"
@@ -326,7 +326,7 @@ const CameraPopover = memo(function CameraPopover({
         <div className="flex flex-col gap-0.5">
           {hasCamera && (
             <button
-              className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-popover-foreground text-sm hover:bg-accent"
+              className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-start text-popover-foreground text-sm hover:bg-accent"
               onClick={(e) => {
                 e.stopPropagation()
                 emitter.emit('camera-controls:view', { nodeId })
@@ -338,7 +338,7 @@ const CameraPopover = memo(function CameraPopover({
             </button>
           )}
           <button
-            className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-popover-foreground text-sm hover:bg-accent"
+            className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-start text-popover-foreground text-sm hover:bg-accent"
             onClick={(e) => {
               e.stopPropagation()
               emitter.emit('camera-controls:capture', { nodeId })
@@ -350,7 +350,7 @@ const CameraPopover = memo(function CameraPopover({
           </button>
           {hasCamera && (
             <button
-              className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-popover-foreground text-sm hover:bg-destructive hover:text-destructive-foreground"
+              className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-start text-popover-foreground text-sm hover:bg-destructive hover:text-destructive-foreground"
               onClick={(e) => {
                 e.stopPropagation()
                 updateNode(nodeId, { camera: undefined })
@@ -409,7 +409,7 @@ const ReferenceItem = memo(function ReferenceItem({
     <div className="relative flex flex-col">
       <div
         className={cn(
-          'group/ref relative flex h-8 cursor-pointer select-none items-center border-border/50 border-b pr-2 text-xs transition-colors hover:bg-accent/30',
+          'group/ref relative flex h-8 cursor-pointer select-none items-center border-border/50 border-b pe-2 text-xs transition-colors hover:bg-accent/30',
           selectedReferenceId === refNode.id && 'bg-accent/50 text-foreground',
           !isVisible && 'opacity-50',
         )}
@@ -430,7 +430,7 @@ const ReferenceItem = memo(function ReferenceItem({
 
         {isCapture ? (
           <button
-            className="z-20 ml-[52px] flex h-4 w-4 shrink-0 items-center justify-center"
+            className="z-20 ms-[52px] flex h-4 w-4 shrink-0 items-center justify-center"
             onClick={(event) => {
               event.stopPropagation()
               if (hasHostChildren) setIsExpanded((expanded) => !expanded)
@@ -671,7 +671,7 @@ const LevelReferences = memo(function LevelReferences({
               />
 
               <button
-                className="flex h-8 w-full cursor-pointer select-none items-center gap-2 py-0 pr-2 pl-[60px] text-left text-muted-foreground text-xs transition-colors hover:bg-accent/30 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex h-8 w-full cursor-pointer select-none items-center gap-2 py-0 pe-2 ps-[60px] text-start text-muted-foreground text-xs transition-colors hover:bg-accent/30 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                 disabled={uploading}
                 onClick={() => scanInputRef.current?.click()}
               >
@@ -712,7 +712,7 @@ const LevelReferences = memo(function LevelReferences({
       })}
 
       {uploadError && (
-        <div className="relative flex min-h-8 select-none items-center border-border/50 border-b bg-destructive/5 py-1 pr-2 pl-[60px] text-[10px] text-destructive">
+        <div className="relative flex min-h-8 select-none items-center border-border/50 border-b bg-destructive/5 py-1 pe-2 ps-[60px] text-[10px] text-destructive">
           <div
             className="pointer-events-none absolute top-0 bottom-0 z-10 w-px bg-border/50"
             style={{ left: 45 }}
@@ -800,7 +800,7 @@ const LevelItem = memo(function LevelItem({
     <div className="relative flex flex-col">
       <div
         className={cn(
-          'group/level relative flex h-8 cursor-pointer select-none items-center border-border/50 border-b pr-2 transition-all duration-200',
+          'group/level relative flex h-8 cursor-pointer select-none items-center border-border/50 border-b pe-2 transition-all duration-200',
           isSelected
             ? 'bg-accent/50 text-foreground'
             : 'text-muted-foreground hover:bg-accent/30 hover:text-foreground',
@@ -829,7 +829,7 @@ const LevelItem = memo(function LevelItem({
           <div className="pointer-events-none absolute top-[16px] bottom-0 left-[45px] z-10 w-px bg-border/50" />
         )}
 
-        <div className="relative z-20 flex h-8 items-center pr-1 pl-[28px]">
+        <div className="relative z-20 flex h-8 items-center pe-1 ps-[28px]">
           <button
             aria-expanded={isExpanded}
             aria-label={
@@ -856,7 +856,7 @@ const LevelItem = memo(function LevelItem({
           </button>
         </div>
 
-        <div className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 py-0 pl-0.5 text-sm">
+        <div className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 py-0 ps-0.5 text-sm">
           <img
             alt={i18n._({ id: 'editor.sidebar.panels.sitePanel.level', message: 'Level' })}
             className={cn(
@@ -880,7 +880,7 @@ const LevelItem = memo(function LevelItem({
           <PopoverTrigger asChild>
             <button
               className={cn(
-                'relative mr-1 flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-0 transition-colors group-hover/level:opacity-100',
+                'relative me-1 flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-0 transition-colors group-hover/level:opacity-100',
                 selectedLevelId === level.id
                   ? 'hover:bg-black/5 dark:hover:bg-white/10'
                   : 'text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -903,7 +903,7 @@ const LevelItem = memo(function LevelItem({
             <div className="flex flex-col gap-0.5">
               {level.camera && (
                 <button
-                  className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-popover-foreground text-sm hover:bg-accent"
+                  className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-start text-popover-foreground text-sm hover:bg-accent"
                   onClick={(e) => {
                     e.stopPropagation()
                     emitter.emit('camera-controls:view', { nodeId: level.id })
@@ -915,7 +915,7 @@ const LevelItem = memo(function LevelItem({
                 </button>
               )}
               <button
-                className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-popover-foreground text-sm hover:bg-accent"
+                className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-start text-popover-foreground text-sm hover:bg-accent"
                 onClick={(e) => {
                   e.stopPropagation()
                   emitter.emit('camera-controls:capture', { nodeId: level.id })
@@ -927,7 +927,7 @@ const LevelItem = memo(function LevelItem({
               </button>
               {level.camera && (
                 <button
-                  className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-popover-foreground text-sm hover:bg-destructive hover:text-destructive-foreground"
+                  className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-start text-popover-foreground text-sm hover:bg-destructive hover:text-destructive-foreground"
                   onClick={(e) => {
                     e.stopPropagation()
                     updateNode(level.id, { camera: undefined })
@@ -950,7 +950,7 @@ const LevelItem = memo(function LevelItem({
                 values: { levelName: localizedLevelName(level, i18n, locale) },
               })}
               className={cn(
-                'mr-1 flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-0 transition-colors group-hover/level:opacity-100',
+                'me-1 flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-0 transition-colors group-hover/level:opacity-100',
                 selectedLevelId === level.id
                   ? 'hover:bg-black/5 dark:hover:bg-white/10'
                   : 'text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -962,7 +962,7 @@ const LevelItem = memo(function LevelItem({
           </PopoverTrigger>
           <PopoverContent align="start" className="w-max min-w-48 max-w-72 p-1" side="right">
             <button
-              className="flex w-full cursor-pointer items-center gap-2 rounded px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent"
+              className="flex w-full cursor-pointer items-center gap-2 rounded px-3 py-1.5 text-start text-sm transition-colors hover:bg-accent"
               onClick={() => handleDuplicateLevel()}
               title={i18n._({ id: 'editor.sidebar.panels.sitePanel.duplicateLevel', message: 'Duplicate level' })}
             >
@@ -970,7 +970,7 @@ const LevelItem = memo(function LevelItem({
               {i18n._({ id: 'editor.sidebar.panels.sitePanel.duplicate', message: 'Duplicate' })}
             </button>
             <button
-              className="flex w-full cursor-pointer items-center gap-2 rounded px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent"
+              className="flex w-full cursor-pointer items-center gap-2 rounded px-3 py-1.5 text-start text-sm transition-colors hover:bg-accent"
               onClick={() => setDuplicateDialogOpen(true)}
               title={i18n._({ id: 'editor.sidebar.panels.sitePanel.duplicateLevelWithOptions', message: 'Duplicate level with options' })}
             >
@@ -978,7 +978,7 @@ const LevelItem = memo(function LevelItem({
               {i18n._({ id: 'editor.sidebar.panels.sitePanel.duplicateWithOptions', message: 'Duplicate with options...' })}
             </button>
             <button
-              className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-left text-sm transition-colors enabled:cursor-pointer enabled:hover:bg-accent enabled:hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-start text-sm transition-colors enabled:cursor-pointer enabled:hover:bg-accent enabled:hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50"
               disabled={!canDeleteLevel}
               onClick={() => deleteLevelWithFallbackSelection(level.id)}
               title={canDeleteLevel ? i18n._({ id: 'editor.sidebar.panels.sitePanel.deleteLevel', message: 'Delete level' }) : i18n._({ id: 'editor.sidebar.panels.sitePanel.theGroundLevelCannotBeDeleted', message: 'The ground level cannot be deleted' })}
@@ -998,7 +998,7 @@ const LevelItem = memo(function LevelItem({
             initial={{ height: 0, opacity: 0 }}
             transition={{ type: 'spring', bounce: 0, duration: 0.3 }}
           >
-            <div className="relative border-border/50 border-b py-2 pr-3 pl-[60px]">
+            <div className="relative border-border/50 border-b py-2 pe-3 ps-[60px]">
               <div className="pointer-events-none absolute top-0 bottom-0 left-[45px] z-10 w-px bg-border/50" />
               <MetricControl
                 label={i18n._({ id: 'editor.sidebar.panels.sitePanel.baseElevation', message: 'Base elevation' })}
@@ -1071,7 +1071,7 @@ const LevelsSection = memo(function LevelsSection({
       {/* Level buttons */}
       <div className="flex min-h-0 flex-1 flex-col">
         <button
-          className="relative flex h-8 cursor-pointer select-none items-center gap-2 border-border/50 border-b py-0 pl-0 text-muted-foreground text-sm transition-all duration-200 hover:bg-accent/30 hover:text-foreground"
+          className="relative flex h-8 cursor-pointer select-none items-center gap-2 border-border/50 border-b py-0 ps-0 text-muted-foreground text-sm transition-all duration-200 hover:bg-accent/30 hover:text-foreground"
           onClick={handleAddLevel}
         >
           {/* Vertical tree line */}
@@ -1079,13 +1079,13 @@ const LevelsSection = memo(function LevelsSection({
           {/* Horizontal branch line */}
           <div className="pointer-events-none absolute top-1/2 left-[21px] z-10 h-px w-[11px] bg-border/50" />
 
-          <div className="relative z-10 flex items-center pr-1 pl-[38px]">
+          <div className="relative z-10 flex items-center pe-1 ps-[38px]">
             <Plus className="h-3.5 w-3.5" />
           </div>
           <span className="truncate">{i18n._({ id: 'editor.sidebar.panels.sitePanel.addLevel', message: 'Add level' })}</span>
         </button>
         {levels.length === 0 && (
-          <div className="relative flex h-8 select-none items-center border-border/50 border-b py-0 pr-2 pl-[38px] text-muted-foreground text-xs">
+          <div className="relative flex h-8 select-none items-center border-border/50 border-b py-0 pe-2 ps-[38px] text-muted-foreground text-xs">
             {/* Vertical tree line */}
             <div className="pointer-events-none absolute top-0 bottom-1/2 left-[21px] w-px bg-border/50" />
             {/* Horizontal branch line */}
@@ -1281,7 +1281,7 @@ const ZoneItem = memo(function ZoneItem({
           unitName={focusedUnit.name || i18n._(nodeLabelDescriptor('unit', 'Unit'))}
         />
       )}
-      <span className={cn('mr-2', !isSelected && 'opacity-40')}>
+      <span className={cn('me-2', !isSelected && 'opacity-40')}>
         <ColorDot
           color={zone.color}
           label={i18n._({
@@ -1292,7 +1292,7 @@ const ZoneItem = memo(function ZoneItem({
           onChange={handleColorChange}
         />
       </span>
-      <div className="min-w-0 flex-1 pr-1">
+      <div className="min-w-0 flex-1 pe-1">
         <RoomRenameInput
           defaultName={defaultName}
           isEditing={isEditing}
@@ -1325,7 +1325,7 @@ const ZoneItem = memo(function ZoneItem({
             <div className="flex flex-col gap-0.5">
               {zone.camera && (
                 <button
-                  className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-popover-foreground text-sm hover:bg-accent"
+                  className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-start text-popover-foreground text-sm hover:bg-accent"
                   onClick={(e) => {
                     e.stopPropagation()
                     emitter.emit('camera-controls:view', { nodeId: zone.id })
@@ -1337,7 +1337,7 @@ const ZoneItem = memo(function ZoneItem({
                 </button>
               )}
               <button
-                className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-popover-foreground text-sm hover:bg-accent"
+                className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-start text-popover-foreground text-sm hover:bg-accent"
                 onClick={(e) => {
                   e.stopPropagation()
                   emitter.emit('camera-controls:capture', { nodeId: zone.id })
@@ -1349,7 +1349,7 @@ const ZoneItem = memo(function ZoneItem({
               </button>
               {zone.camera && (
                 <button
-                  className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-popover-foreground text-sm hover:bg-destructive hover:text-destructive-foreground"
+                  className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-start text-popover-foreground text-sm hover:bg-destructive hover:text-destructive-foreground"
                   onClick={(e) => {
                     e.stopPropagation()
                     updateNode(zone.id, { camera: undefined })
@@ -1385,7 +1385,7 @@ const MultiSelectionBadge = memo(function MultiSelectionBadge() {
 
   return (
     <div className="pointer-events-none sticky top-4 z-50 flex h-0 w-full justify-center overflow-visible">
-      <div className="pointer-events-auto flex items-center gap-2.5 rounded-full border border-primary/20 bg-primary px-0.5 py-4 pl-2 font-medium text-primary-foreground text-xs shadow-black/10 shadow-lg backdrop-blur-md">
+      <div className="pointer-events-auto flex items-center gap-2.5 rounded-full border border-primary/20 bg-primary px-0.5 py-4 ps-2 font-medium text-primary-foreground text-xs shadow-black/10 shadow-lg backdrop-blur-md">
         <span>{i18n._({
             id: 'editor.sidebar.panels.sitePanel.objectsSelected',
             message: '{count, plural, one {# object selected} other {# objects selected}}',
@@ -1456,7 +1456,7 @@ const RoomsSection = memo(function RoomsSection() {
         onToggle={() => setExpanded((value) => !value)}
       >
         {levelZones.length === 0 && (
-          <div className="border-border/50 border-b py-2 pr-3 pl-[52px] text-muted-foreground text-xs">
+          <div className="border-border/50 border-b py-2 pe-3 ps-[52px] text-muted-foreground text-xs">
             {i18n._({ id: 'editor.sidebar.panels.sitePanel.closeWallsAroundASpaceTo', message: 'Close walls around a space to make a room.' })}
           </div>
         )}
@@ -1471,7 +1471,7 @@ const RoomsSection = memo(function RoomsSection() {
         {others.length > 0 && (
           <>
             <div
-              className="pt-3 pb-1 pl-[52px] font-medium text-[11px] text-muted-foreground"
+              className="pt-3 pb-1 ps-[52px] font-medium text-[11px] text-muted-foreground"
               data-other-zones
             >
               {i18n._({ id: 'editor.sidebar.panels.sitePanel.otherZones', message: 'Other zones' })}
@@ -1579,7 +1579,7 @@ const ContentSection = memo(function ContentSection() {
       onToggle={() => setExpanded((value) => !value)}
     >
       {elementChildren.length === 0 ? (
-        <div className="border-border/50 border-b py-2 pr-3 pl-[52px] text-muted-foreground text-xs">
+        <div className="border-border/50 border-b py-2 pe-3 ps-[52px] text-muted-foreground text-xs">
           {i18n._({ id: 'editor.sidebar.panels.sitePanel.noElementsOnThisLevel', message: 'No elements on this level' })}
         </div>
       ) : (
@@ -1645,7 +1645,7 @@ const BuildingItem = memo(function BuildingItem({
     >
       <div
         className={cn(
-          'group/building flex h-10 shrink-0 cursor-pointer items-center border-border/50 border-b pr-2 transition-all duration-200',
+          'group/building flex h-10 shrink-0 cursor-pointer items-center border-border/50 border-b pe-2 transition-all duration-200',
           isBuildingActive
             ? 'bg-accent/50 text-foreground'
             : 'text-muted-foreground hover:bg-accent/30 hover:text-foreground',
@@ -1654,7 +1654,7 @@ const BuildingItem = memo(function BuildingItem({
         onDoubleClick={handleDoubleClick}
         ref={itemRef}
       >
-        <div className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 py-2 pl-3">
+        <div className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 py-2 ps-3">
           <img
             alt={i18n._({ id: 'editor.sidebar.panels.sitePanel.building', message: 'Building' })}
             className={cn(
@@ -1672,7 +1672,7 @@ const BuildingItem = memo(function BuildingItem({
           <PopoverTrigger asChild>
             <button
               className={cn(
-                'relative mr-1.5 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-0 transition-colors group-hover/building:opacity-100',
+                'relative me-1.5 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-0 transition-colors group-hover/building:opacity-100',
                 isBuildingActive
                   ? 'text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10'
                   : 'text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -1695,7 +1695,7 @@ const BuildingItem = memo(function BuildingItem({
             <div className="flex flex-col gap-0.5">
               {building.camera && (
                 <button
-                  className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-popover-foreground text-sm hover:bg-accent"
+                  className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-start text-popover-foreground text-sm hover:bg-accent"
                   onClick={(e) => {
                     e.stopPropagation()
                     emitter.emit('camera-controls:view', { nodeId: building.id })
@@ -1707,7 +1707,7 @@ const BuildingItem = memo(function BuildingItem({
                 </button>
               )}
               <button
-                className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-popover-foreground text-sm hover:bg-accent"
+                className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-start text-popover-foreground text-sm hover:bg-accent"
                 onClick={(e) => {
                   e.stopPropagation()
                   emitter.emit('camera-controls:capture', { nodeId: building.id })
@@ -1719,7 +1719,7 @@ const BuildingItem = memo(function BuildingItem({
               </button>
               {building.camera && (
                 <button
-                  className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-popover-foreground text-sm hover:bg-destructive hover:text-destructive-foreground"
+                  className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-start text-popover-foreground text-sm hover:bg-destructive hover:text-destructive-foreground"
                   onClick={(e) => {
                     e.stopPropagation()
                     updateNode(building.id, { camera: undefined })

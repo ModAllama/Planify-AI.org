@@ -6,7 +6,7 @@ import { safeNextPath } from '@/lib/safe-next-path'
 import { LoginForm } from './login-form'
 
 export const dynamic = 'force-dynamic'
-export const metadata: Metadata = { title: 'Sign in · Pascal' }
+export const metadata: Metadata = { title: 'Sign in · Planify' }
 
 export default async function LoginPage({
   searchParams,

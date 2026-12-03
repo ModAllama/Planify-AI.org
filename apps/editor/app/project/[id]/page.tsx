@@ -7,6 +7,16 @@ import { cn } from '@/lib/utils'
 
 export const dynamic = 'force-dynamic'
 
+export const viewport = {
+  themeColor: '#0b0b33',
+}
+
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
+  const scene = await fetchScene(id)
+  return { title: scene ? `${scene.name} | Planify` : 'Planify' }
+}
+
 interface SceneWithGraph extends SceneMeta {
   graph: SceneGraph
 }

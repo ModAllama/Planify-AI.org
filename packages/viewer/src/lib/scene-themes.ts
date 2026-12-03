@@ -42,9 +42,9 @@ export const SCENE_THEMES: SceneTheme[] = [
     id: 'studio',
     name: 'Studio',
     appearance: 'light',
-    background: '#fbfbfa',
+    background: '#e9edf3',
     backgroundSky: '#b6cfe7',
-    ground: '#e9e7e2',
+    ground: '#dde3ea',
     ambient: { color: '#ffffff', intensity: 0.15 },
     hemi: { sky: '#ffffff', ground: '#aaa49a', intensity: 0.45 },
     lights: [
@@ -193,9 +193,9 @@ export const SCENE_THEMES: SceneTheme[] = [
     id: 'night',
     name: 'Night',
     appearance: 'dark',
-    background: '#1f2433',
+    background: '#1a1b1f',
     backgroundSky: '#12161f',
-    ground: '#4a5470',
+    ground: '#39404a',
     ambient: { color: '#a0b0ff', intensity: 0.25 },
     hemi: { sky: '#3a4666', ground: '#232a3d', intensity: 0.55 },
     lights: [

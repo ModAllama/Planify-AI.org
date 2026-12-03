@@ -394,14 +394,14 @@ export function SliderControl({
         {isEditing ? (
           <>
             {hint && (
-              <span className="mr-1 shrink-0 whitespace-nowrap text-[10px] text-muted-foreground/50 tabular-nums">
+              <span className="me-1 shrink-0 whitespace-nowrap text-[10px] text-muted-foreground/50 tabular-nums">
                 {hint}
               </span>
             )}
             <input
               aria-label={typeof label === 'string' ? label : undefined}
               autoFocus
-              className="w-14 bg-transparent p-0 text-right font-mono text-foreground outline-none selection:bg-primary/30"
+              className="w-14 bg-transparent p-0 text-end font-mono text-foreground outline-none selection:bg-primary/30"
               onBlur={submitValue}
               onChange={(e) => {
                 setInputValue(e.target.value)
@@ -444,7 +444,7 @@ export function SliderControl({
             <span className="font-mono tabular-nums tracking-tight" suppressHydrationWarning>
               {formatDisplay(displayValue)}
             </span>
-            {displayUnit && <span className="ml-[1px] text-muted-foreground">{displayUnit}</span>}
+            {displayUnit && <span className="ms-[1px] text-muted-foreground">{displayUnit}</span>}
           </button>
         )}
       </div>

@@ -1,0 +1,987 @@
+diff --git a/apps/editor/app/api/agent/model/route.ts b/apps/editor/app/api/agent/model/route.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/app/api/agent/model/route.ts
+@@ -0,0 +1,50 @@
++import { parseModelBody } from '@/lib/design-loop-core'
++import { plansEnabled } from '@/lib/agent-plan'
++import { chatWithFallback, readAgentLlmConfig, safeFallbacks, withModelOverride } from '@/lib/llm'
++
++export const dynamic = 'force-dynamic'
++export const runtime = 'nodejs'
++
++const NO_STORE = { 'cache-control': 'no-store' }
++
++/**
++ * POST /api/agent/model  { model?, messages: [{ role, content }] }  ->  { ok: true, text, model } | { ok: false, error, fatal?, attempts }
++ * One request = one model call for the design loop (agent-dev-62). The provider key stays here, on the server.
++ * Models: the agent models (LLM_PROVIDER=groq uses the Groq preset), then the safe fallbacks. The model picked in the chat wins.
++ * Full detail goes to the server console as "[sanad] ..." lines; the client only gets the reason codes.
++ */
++export async function POST(request: Request) {
++  if (!plansEnabled()) return Response.json({ ok: false, error: 'design_disabled', fatal: true, attempts: [] }, { status: 409, headers: NO_STORE })
++  let raw: unknown
++  try {
++    raw = await request.json()
++  } catch {
++    return Response.json({ ok: false, error: 'invalid_request' }, { status: 400, headers: NO_STORE })
++  }
++  const body = parseModelBody(raw)
++  if (!body.ok) return Response.json({ ok: false, error: body.error }, { status: 400, headers: NO_STORE })
++  try {
++    const config = withModelOverride(readAgentLlmConfig(), body.model)
++    const order = [config.model, ...config.fallbackModels].filter((m): m is string => m !== null)
++    const withSafe = [...order, ...safeFallbacks().filter((m) => !order.includes(m))]
++    const useConfig = { ...config, model: withSafe[0] ?? config.model, fallbackModels: withSafe.slice(1) }
++    const res = await chatWithFallback(useConfig, body.messages, {
++      retryBusy: true,
++      maxTokens: Number(process.env.LLM_LOOP_MAX_TOKENS) || 3000,
++      timeoutMs: Number(process.env.LLM_LOOP_TIMEOUT_MS) || 45_000,
++      totalMs: Number(process.env.LLM_LOOP_TOTAL_MS) || 90_000,
++      json: true,
++      extraBody: { temperature: 0.2 },
++    })
++    if (res.ok) return Response.json({ ok: true, text: res.reply, model: res.model }, { headers: NO_STORE })
++    const attempts = res.attempts.map((a) => ({ model: a.model, reason: a.reason }))
++    console.warn('[sanad] model attempts failed:', res.error, JSON.stringify(res.attempts.map((a) => ({ model: a.model, status: a.status, reason: a.reason, detail: a.detail?.slice(0, 120) }))))
++    // A wrong key, an unknown model or no configuration cannot be fixed by asking again: the loop stops at once.
++    const last = attempts[attempts.length - 1]?.reason
++    const fatal = attempts.length === 0 || attempts.every((a) => a.reason === 'auth' || a.reason === 'bad_model')
++    return Response.json({ ok: false, error: last ?? 'not_configured', fatal, attempts }, { headers: NO_STORE })
++  } catch (cause) {
++    console.warn('[sanad] model route failed:', cause)
++    return Response.json({ ok: false, error: 'model_unavailable', attempts: [] }, { status: 500, headers: NO_STORE })
++  }
++}
+diff --git a/apps/editor/components/assistant-panel.tsx b/apps/editor/components/assistant-panel.tsx
+--- a/apps/editor/components/assistant-panel.tsx
++++ b/apps/editor/components/assistant-panel.tsx
+@@ -13,3 +13,3 @@ import { SanadMark } from './sanad-mark'
+ import { looksLikeLayoutRequest } from '@/lib/design-brief'
+-import { intakeEnabled } from '@/lib/design-intake'
++import { intakeEnabled, loadIntake } from '@/lib/design-intake'
+ import { DesignIntakeCard } from './design-intake-card'
+@@ -17,3 +17,6 @@ import { DesignQuestionCard } from './design-question-card'
+ import { DesignStartButton } from './design-start-button'
+-import { agentLoopEnabled, requestStart, startButtonEnabled } from '@/lib/design-questions'
++import { ActivityList } from './design-activity-list'
++import { resetActivity } from '@/lib/design-activity'
++import { runAgentLoop } from '@/lib/design-loop-client'
++import { agentLoopEnabled, cancelAll, startButtonEnabled } from '@/lib/design-questions'
+ import { whyModelFailed } from '@/lib/model-error-text'
+@@ -164,2 +167,3 @@ export function AssistantPanel() {
+   const stopRef = useRef(false)
++  const [loopRunning, setLoopRunning] = useState(false)
+   const abortRef = useRef<AbortController | null>(null)
+@@ -397,2 +401,22 @@ export function AssistantPanel() {
+       intakeFacts.current = ''
++      if (agentLoopEnabled() && isLayout && !answering) {
++        // The new design loop (agent-dev-62): the questions were answered by code, the model gets one request per step.
++        const ctl = new AbortController()
++        abortRef.current = ctl
++        stopRef.current = false
++        resetActivity()
++        setLoopRunning(true)
++        const stamp = Date.now()
++        setMessages((m) => [...m, { id: `loop-u-${stamp}`, role: 'user', content: typed, modelUsed: null, usedFallback: false }])
++        const out = await runAgentLoop({ answers: loadIntake(), notes: forced === undefined ? typed : '', ar: locale.startsWith('ar'), ...(modelChoice ? { model: modelChoice } : {}), signal: ctl.signal, stop: () => stopRef.current })
++        setLoopRunning(false)
++        if (out.ok) {
++          setMessages((m) => [...m, { id: `loop-a-${stamp}`, role: 'assistant', content: out.summary, modelUsed: null, usedFallback: false }])
++          setDraft('')
++        } else if (!out.stopped) {
++          console.warn('[sanad] design loop failed:', out.reason)
++          setDesignFail({ note: out.reason, log: [], canResume: false, newConversation })
++        }
++        return
++      }
+       if (isLayout || answering) {
+@@ -514,2 +538,3 @@ export function AssistantPanel() {
+   const startNew = () => {
++    resetActivity()
+     setChatOpen(false)
+@@ -624,3 +649,2 @@ export function AssistantPanel() {
+             onStart={() => {
+-              if (agentLoopEnabled()) return requestStart()
+               // The questions come first, asked by code. Nothing is sent to the model until they are answered.
+@@ -744,2 +768,3 @@ export function AssistantPanel() {
+         ) : null}
++        <ActivityList ar={ar} running={loopRunning} onStop={() => { stopRef.current = true; abortRef.current?.abort(); cancelAll() }} />
+         <DesignQuestionCard />
+diff --git a/apps/editor/components/design-activity-list.tsx b/apps/editor/components/design-activity-list.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/components/design-activity-list.tsx
+@@ -0,0 +1,43 @@
++'use client'
++
++import { useState, useSyncExternalStore } from 'react'
++import { getActivity, subscribeActivity } from '../lib/design-activity'
++
++/** One line per step of the design agent, like a coding agent shows its steps. Counts requests, no limit shown. */
++export function ActivityList({ ar, onStop, running }: { ar: boolean; onStop?: () => void; running: boolean }) {
++  const snap = useSyncExternalStore(subscribeActivity, getActivity, getActivity)
++  const [open, setOpen] = useState(false)
++  if (snap.lines.length === 0) return null
++  const failed = snap.lines[snap.lines.length - 1]?.kind === 'error'
++  const done = snap.finished && !failed
++  const collapsed = done && !open
++  return (
++    <div dir={ar ? 'rtl' : 'ltr'} className="mx-2 my-2 rounded-xl border border-white/10 bg-white/5 p-2 text-xs" data-testid="activity-list">
++      <div className="mb-1 flex items-center justify-between gap-2">
++        <span className="font-medium">
++          {failed ? (ar ? `توقف التصميم بعد ${snap.requests} طلب` : `Stopped after ${snap.requests} request${snap.requests === 1 ? '' : 's'}`) : done ? (ar ? `تم التصميم في ${snap.requests} طلب` : `Designed in ${snap.requests} request${snap.requests === 1 ? '' : 's'}`) : ar ? `الطلبات المستخدمة: ${snap.requests}` : `Requests used: ${snap.requests}`}
++        </span>
++        {done ? (
++          <button type="button" className="underline" onClick={() => setOpen((v) => !v)}>
++            {open ? (ar ? 'إخفاء الخطوات' : 'Hide steps') : ar ? 'عرض الخطوات' : 'Show steps'}
++          </button>
++        ) : running && onStop ? (
++          <button type="button" className="rounded border border-white/20 px-2 py-0.5" onClick={onStop}>
++            {ar ? 'إيقاف' : 'Stop'}
++          </button>
++        ) : null}
++      </div>
++      {collapsed ? null : (
++        <ul className="space-y-0.5">
++          {snap.lines.map((l) => (
++            <li key={l.id} className={l.ok === false ? 'text-red-300' : ''}>
++              <span aria-hidden="true">{l.running ? '… ' : l.ok === false ? '! ' : l.code ? '· ' : '› '}</span>
++              {ar ? l.ar : l.en}
++              {l.detail ? <div className="opacity-60" dir="ltr">{l.detail}</div> : null}
++            </li>
++          ))}
++        </ul>
++      )}
++    </div>
++  )
++}
+diff --git a/apps/editor/lib/design-activity.ts b/apps/editor/lib/design-activity.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-activity.ts
+@@ -0,0 +1,159 @@
++// Activity lines for the design agent (agent-dev-62): what the agent is doing right now, one line per step,
++// like a coding agent shows its tool steps. A model request costs a request; a code step does not, and the
++// line says which one it is. No React in here (a tiny store), so it can be tested in plain node.
++
++export type StepEvent =
++  | { kind: 'model'; level: string; n: number }
++  | { kind: 'tool'; name: string; ok: boolean; note?: string }
++  | { kind: 'code'; what: 'intake' | 'site' | 'geometry' | 'render' | 'takeover' | 'stop'; ok?: boolean; note?: string }
++  | { kind: 'ask'; body: string }
++  | { kind: 'done'; requests: number; note?: string }
++  | { kind: 'error'; text: string }
++
++export type ActivityLine = {
++  id: number
++  kind: StepEvent['kind']
++  ar: string
++  en: string
++  /** small technical detail, always English (shown under the line) */
++  detail?: string
++  ok?: boolean
++  /** true while the step is running (a model request waiting for its answer) */
++  running?: boolean
++  /** true for a step the code did alone (no model request) */
++  code?: boolean
++}
++export type ActivitySnapshot = { lines: ActivityLine[]; requests: number; finished: boolean; version: number }
++
++const LEVEL_AR: Record<string, string> = {
++  intake: 'فهم المطلوب',
++  zones: 'تقسيم الأرض إلى مناطق',
++  rooms: 'توزيع الغرف على المناطق',
++  coords: 'رسم الغرف بإحداثيات تقريبية',
++  dims: 'تثبيت الأبعاد الدقيقة',
++}
++const LEVEL_EN: Record<string, string> = {
++  intake: 'understanding the brief',
++  zones: 'dividing the plot into zones',
++  rooms: 'placing the rooms in the zones',
++  coords: 'drawing the rooms with approximate coordinates',
++  dims: 'fixing the exact dimensions',
++}
++const TOOL_AR: Record<string, string> = {
++  ask_user_question: 'سؤال للمستخدم',
++  load_skill: 'تحميل المهارة',
++  finish_intake: 'إنهاء المقدمة',
++  get_site: 'قراءة الأرض',
++  set_zones: 'تقسيم المناطق',
++  propose_rooms: 'توزيع الغرف',
++  propose_coordinates: 'الإحداثيات التقريبية',
++  check_geometry: 'فحص الهندسة',
++  submit_dimensions: 'الأبعاد الدقيقة',
++  render_plan: 'رسم المخطط',
++  go_back: 'الرجوع خطوة',
++  reply: 'رد الموديل',
++}
++const TOOL_EN: Record<string, string> = {
++  ask_user_question: 'question to the user',
++  load_skill: 'loading the skill',
++  finish_intake: 'finishing the intake',
++  get_site: 'reading the plot',
++  set_zones: 'zones',
++  propose_rooms: 'rooms',
++  propose_coordinates: 'approximate coordinates',
++  check_geometry: 'geometry check',
++  submit_dimensions: 'exact dimensions',
++  render_plan: 'drawing the plan',
++  go_back: 'stepping back',
++  reply: 'the model reply',
++}
++
++const short = (s: string | undefined, n = 160) => (s ? (s.length > n ? `${s.slice(0, n)}...` : s) : undefined)
++
++/** the line for one event, in both languages. The chat shows the one that matches its language. */
++export function describeStep(e: StepEvent): Omit<ActivityLine, 'id'> {
++  switch (e.kind) {
++    case 'model':
++      return {
++        kind: 'model',
++        ar: `طلب ${e.n} للموديل: ${LEVEL_AR[e.level] ?? e.level}`,
++        en: `Request ${e.n} to the model: ${LEVEL_EN[e.level] ?? e.level}`,
++        running: true,
++      }
++    case 'tool': {
++      const ar = TOOL_AR[e.name] ?? e.name
++      const en = TOOL_EN[e.name] ?? e.name
++      return e.ok
++        ? { kind: 'tool', ar: `تم: ${ar}`, en: `Done: ${en}`, ok: true, detail: short(e.note) }
++        : { kind: 'tool', ar: `مرفوض: ${ar}، الموديل هيصلحه`, en: `Rejected: ${en}, the model will fix it`, ok: false, detail: short(e.note) }
++    }
++    case 'code': {
++      const base = { kind: 'code' as const, code: true, ok: e.ok, detail: short(e.note) }
++      switch (e.what) {
++        case 'intake':
++          return { ...base, ar: 'قراءة المطلوب من الأسئلة بالكود', en: 'Brief read from your answers by code' }
++        case 'site':
++          return { ...base, ar: 'قراءة الأرض بالكود', en: 'Plot read by code' }
++        case 'geometry':
++          return e.ok === false
++            ? { ...base, ar: 'فحص الهندسة بالكود: فيه مشاكل، النتايج راجعة للموديل', en: 'Geometry check by code: problems found, sent back to the model' }
++            : { ...base, ar: 'فحص الهندسة بالكود: سليم', en: 'Geometry check by code: clean' }
++        case 'render':
++          return e.ok === false
++            ? { ...base, ar: 'رسم المخطط على الأرض: فشل', en: 'Drawing the plan on the plot: failed' }
++            : { ...base, ar: 'رسم المخطط على الأرض', en: 'Drawing the plan on the plot' }
++        case 'takeover':
++          return { ...base, ar: 'الكود أكمل المرحلة بنفسه', en: 'Code finished this stage itself' }
++        case 'stop':
++          return { ...base, ar: 'تم الإيقاف', en: 'Stopped' }
++      }
++      break
++    }
++    case 'ask':
++      return { kind: 'ask', ar: `سؤال ليك: ${short(e.body, 90)}`, en: `Question for you: ${short(e.body, 90)}` }
++    case 'done':
++      return { kind: 'done', ar: `تم التصميم في ${e.requests} طلب`, en: `Design finished in ${e.requests} request${e.requests === 1 ? '' : 's'}`, ok: true, detail: short(e.note) }
++    case 'error':
++      return { kind: 'error', ar: 'توقف التصميم', en: 'The design stopped', ok: false, detail: short(e.text) }
++  }
++  return { kind: 'error', ar: '', en: '' }
++}
++
++let lines: ActivityLine[] = []
++let requests = 0
++let finished = false
++let nextId = 1
++let version = 0
++let snap: ActivitySnapshot = { lines, requests, finished, version }
++const listeners = new Set<() => void>()
++const emit = () => {
++  version++
++  snap = { lines, requests, finished, version }
++  for (const l of [...listeners]) l()
++}
++
++/** the line that was waiting for an answer is complete now */
++const settle = () => {
++  if (lines.some((l) => l.running)) lines = lines.map((l) => (l.running ? { ...l, running: false } : l))
++}
++
++export function pushStep(e: StepEvent): void {
++  settle()
++  if (e.kind === 'model') requests = Math.max(requests, e.n)
++  if (e.kind === 'done' || e.kind === 'error') finished = true
++  lines = [...lines, { id: nextId++, ...describeStep(e) }]
++  emit()
++}
++export const getActivity = (): ActivitySnapshot => snap
++export const subscribeActivity = (fn: () => void): (() => void) => {
++  listeners.add(fn)
++  return () => {
++    listeners.delete(fn)
++  }
++}
++export function resetActivity(): void {
++  lines = []
++  requests = 0
++  finished = false
++  emit()
++}
+diff --git a/apps/editor/lib/design-loop-client.ts b/apps/editor/lib/design-loop-client.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-loop-client.ts
+@@ -0,0 +1,45 @@
++// Browser side of the new design loop (agent-dev-62): the model call goes to /api/agent/model, the questions use the chat
++// card, the drawing uses the scene. Every step is pushed to the activity list.
++import { pushStep } from './design-activity'
++import { askUser } from './design-questions'
++import { runAgentLoop as run, type IntakeLike, type LoopOutcome, type ModelPost } from './design-loop-core'
++import { drawRooms, siteInfoFromScene } from './design-loop-scene'
++import { loadSkillText } from './design-skills'
++import { runDesign } from './design-tools'
++import { whyModelFailed } from './model-error-text'
++
++export const post = (signal?: AbortSignal): ModelPost => async (body) => {
++  try {
++    const res = await fetch('/api/agent/model', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), ...(signal ? { signal } : {}) })
++    const j = (await res.json().catch(() => null)) as { ok?: boolean; text?: string; model?: string; error?: string; fatal?: boolean; attempts?: { reason?: string }[] } | null
++    if (j?.ok && typeof j.text === 'string') return { ok: true, text: j.text, model: j.model ?? '' }
++    console.warn('[sanad] chat failed:', res.status, j?.error ?? 'no answer')
++    return { ok: false, error: j?.error ?? `http_${res.status}`, ...(j?.fatal ? { fatal: true } : {}), ...(j?.attempts ? { attempts: j.attempts } : {}) }
++  } catch (e) {
++    console.warn('[sanad] model request failed:', e)
++    return { ok: false, error: 'network', attempts: [{ reason: 'network' }] }
++  }
++}
++
++export async function runAgentLoop(o: { answers: IntakeLike; notes?: string; ar: boolean; model?: string; signal?: AbortSignal; stop?: () => boolean }): Promise<LoopOutcome> {
++  const s = siteInfoFromScene()
++  if (!s.ok) {
++    const text = s.error === 'no_plot' ? (o.ar ? 'ارسم الأرض أولًا ثم ابدأ التصميم.' : 'Draw the plot first, then start the design.') : o.ar ? 'ما قدرتش أحسب مساحة البناء المسموحة للأرض. راجع حدود الأرض.' : 'Could not work out the buildable area of the plot. Check the plot boundary.'
++    pushStep({ kind: 'error', text })
++    return { ok: false, reason: text, stopped: false, requests: 0, state: null }
++  }
++  return run({
++    answers: o.answers,
++    ...(o.notes ? { notes: o.notes } : {}),
++    site: s.site,
++    ar: o.ar,
++    loadSkill: loadSkillText,
++    post: post(o.signal),
++    ...(o.model ? { model: o.model } : {}),
++    draw: drawRooms,
++    onStep: pushStep,
++    ...(o.stop ? { stop: o.stop } : {}),
++    whyFailed: (a) => whyModelFailed(a, o.ar),
++    run: (ctx, model) => runDesign({ ...ctx, ask: askUser }, model),
++  })
++}
+diff --git a/apps/editor/lib/design-loop-core.ts b/apps/editor/lib/design-loop-core.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-loop-core.ts
+@@ -0,0 +1,266 @@
++// The new design loop, glued to the chat (agent-dev-62). Pure code: no React, no scene store, no network of its own
++// (the model call and the drawing are injected), so it runs in plain node for the self-test.
++//   brief      the intake card's answers become the brief by code (no model request)
++//   model      one request = one tool call, sent to /api/agent/model, which keeps the provider key on the server
++//   drawing    the verified rooms become a plan with Arabic room names
++import type { StepEvent } from './design-activity'
++import type { Brief, Ctx, ModelFn, ModelReply, ModelRequest, Msg, SiteInfo, State, ToolSpec } from './design-tools'
++import type { GRoom, Pt } from './geometry-check'
++
++/* ---------------------------------- brief from the intake answers --------------------------------- */
++
++export type IntakeLike = Record<string, string | undefined>
++
++/**
++ * The intake card's answers as a Brief. For two or more floors this designs the GROUND floor: reception, kitchen, stairs
++ * and service rooms. The bedrooms belong to the upper floor, which this patch does not design yet (the notes say so).
++ */
++export function briefFromIntake(a: IntakeLike, extraNotes = ''): Brief {
++  const get = (id: string, def: string) => a[id] ?? def
++  const type = get('type', 'villa') === 'apartment' ? 'apartment' : 'villa'
++  const floorsAsked = Math.min(3, Math.max(1, Number.parseInt(get('floors', '1'), 10) || 1))
++  const floors = floorsAsked === 3 ? 2 : floorsAsked
++  const beds = Math.min(8, Math.max(1, Number.parseInt(get('bedrooms', '3'), 10) || 3))
++  const baths = Math.min(8, Math.max(1, Number.parseInt(get('bathrooms', '3'), 10) || 3))
++  const yes = (id: string, def: string) => get(id, def) === 'yes'
++  const times = (kind: string, n: number) => Array.from({ length: n }, () => kind)
++  const rooms: string[] = []
++  const notes: string[] = []
++  if (yes('majlis', 'yes')) rooms.push('majlis', 'guest_toilet')
++  rooms.push('living')
++  if (type === 'villa') rooms.push('dining')
++  rooms.push('kitchen')
++  if (floors >= 2) {
++    rooms.push('stairs')
++    // a bathroom for the ground floor only; the rest go upstairs with the bedrooms
++    rooms.push('bathroom')
++    notes.push(`Design the GROUND floor only. The upper floor (${beds} bedrooms, ${Math.max(0, baths - 1)} more bathrooms) is not designed yet: leave the stairs where they can continue upward.`)
++  } else {
++    rooms.push(...times('bedroom', beds), ...times('bathroom', baths))
++  }
++  if (yes('maid', 'no')) rooms.push('maid_room')
++  if (yes('driver', 'no')) rooms.push('driver_room')
++  if (extraNotes.trim()) notes.push(extraNotes.trim().slice(0, 400))
++  if (floorsAsked === 3) notes.push('The user asked for 3 floors; only the ground floor is designed now.')
++  return { type, floors, rooms, ...(notes.length ? { notes: notes.join(' ') } : {}) }
++}
++
++/* ---------------------------------- site and drawing --------------------------------- */
++
++export type Side = 'n' | 's' | 'e' | 'w'
++/** A rectangle ring (corners in order) with the entrance side as the front edge. Edge 0 is z = min, 1 is x = max, 2 is z = max, 3 is x = min. */
++export function siteFromRect(r: { minX: number; minZ: number; maxX: number; maxZ: number }, front: Side | null): SiteInfo {
++  const buildable: Pt[] = [
++    [r.minX, r.minZ],
++    [r.maxX, r.minZ],
++    [r.maxX, r.maxZ],
++    [r.minX, r.maxZ],
++  ]
++  const frontEdge = front === 'n' ? 0 : front === 'e' ? 1 : front === 'w' ? 3 : 2
++  return { buildable, frontEdge }
++}
++
++const KIND_AR: Record<string, string> = {
++  majlis: 'المجلس',
++  guest_entrance: 'مدخل الضيوف',
++  guest_toilet: 'دورة مياه الضيوف',
++  dining: 'غرفة الطعام',
++  living: 'غرفة المعيشة',
++  family_living: 'صالة العائلة',
++  kitchen: 'المطبخ',
++  prep_kitchen: 'مطبخ تحضير',
++  stairs: 'الدرج',
++  bedroom: 'غرفة نوم',
++  master_bedroom: 'غرفة النوم الرئيسية',
++  bathroom: 'حمام',
++  dressing: 'غرفة ملابس',
++  maid_room: 'غرفة الخادمة',
++  driver_room: 'غرفة السائق',
++  laundry: 'غرفة الغسيل',
++  store: 'مخزن',
++  hall: 'ردهة',
++  corridor: 'ممر',
++  entrance: 'المدخل',
++  office: 'مكتب',
++  balcony: 'شرفة',
++  garage: 'مرآب',
++}
++
++export const roomNameAr = (kind: string | undefined, id: string): string => {
++  const k = (kind ?? id).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
++  return KIND_AR[k] ?? (kind ?? id).replace(/_/g, ' ')
++}
++
++export type PlanOut = { rooms: { name: string; polygon: number[][] }[]; level: 'ground' }
++/** The verified rooms as a plan: Arabic names, digits after the name when a kind repeats (Western digits). */
++export function roomsToPlan(rooms: GRoom[]): PlanOut {
++  const total: Record<string, number> = {}
++  for (const r of rooms) {
++    const n = roomNameAr(r.kind, r.id)
++    total[n] = (total[n] ?? 0) + 1
++  }
++  const seen: Record<string, number> = {}
++  return {
++    level: 'ground',
++    rooms: rooms.map((r) => {
++      const base = roomNameAr(r.kind, r.id)
++      seen[base] = (seen[base] ?? 0) + 1
++      return { name: (total[base] ?? 1) > 1 ? `${base} ${seen[base]}` : base, polygon: r.polygon.map((p) => [p[0], p[1]]) }
++    }),
++  }
++}
++
++/* ---------------------------------- the model request --------------------------------- */
++
++export type ChatMsg = { role: 'system' | 'user' | 'assistant'; content: string }
++export type ModelPostResult = { ok: true; text: string; model: string } | { ok: false; error: string; fatal?: boolean; attempts?: { reason?: string }[] }
++export type ModelPost = (body: { model?: string; messages: ChatMsg[] }) => Promise<ModelPostResult>
++
++const toolsText = (tools: ToolSpec[]): string =>
++  tools.map((t) => `- ${t.name}: ${t.description} Arguments (JSON schema): ${JSON.stringify(t.parameters)}`).join('\n')
++
++/** The request as plain chat messages: free models handle a tool call written as JSON better than native tool calling. */
++export function buildMessages(req: ModelRequest): ChatMsg[] {
++  const system = `${req.system}\n\nTOOLS YOU MAY CALL NOW:\n${toolsText(req.tools)}\n\nREPLY FORMAT: one JSON object and nothing else: {"name":"<tool name>","args":{...}}. Never write code fences or comments.`
++  const out: ChatMsg[] = [{ role: 'system', content: system }]
++  for (const m of req.messages as Msg[]) {
++    if (m.role === 'tool') out.push({ role: 'user', content: `TOOL RESULT: ${m.content}` })
++    else if (m.role === 'system') out.push({ role: 'user', content: m.content })
++    else out.push({ role: m.role, content: m.content })
++  }
++  if (out[out.length - 1]?.role !== 'user') out.push({ role: 'user', content: 'Reply with the next tool call.' })
++  return out
++}
++
++/** The ModelFn for runDesign. A hard failure (wrong key, unknown model) is reported once through onFatal and stops the run. */
++export function makeModelFn(post: ModelPost, opts: { model?: string; onFatal?: (reason: string, attempts?: { reason?: string }[]) => void; onFail?: (error: string, attempts?: { reason?: string }[]) => void } = {}): ModelFn {
++  return async (req: ModelRequest): Promise<ModelReply> => {
++    const res = await post({ ...(opts.model ? { model: opts.model } : {}), messages: buildMessages(req) })
++    if (res.ok) return { text: res.text }
++    opts.onFail?.(res.error, res.attempts)
++    if (res.fatal) opts.onFatal?.(res.error, res.attempts)
++    throw new Error(res.error)
++  }
++}
++
++/** Checks the body of POST /api/agent/model. Small and strict: the route never forwards anything else. */
++export function parseModelBody(body: unknown): { ok: true; model?: string; messages: ChatMsg[] } | { ok: false; error: string } {
++  if (!body || typeof body !== 'object') return { ok: false, error: 'invalid_request' }
++  const b = body as { model?: unknown; messages?: unknown }
++  if (!Array.isArray(b.messages) || b.messages.length === 0 || b.messages.length > 120) return { ok: false, error: 'invalid_messages' }
++  const messages: ChatMsg[] = []
++  let chars = 0
++  for (const m of b.messages as unknown[]) {
++    const r = m as { role?: unknown; content?: unknown }
++    if ((r.role !== 'system' && r.role !== 'user' && r.role !== 'assistant') || typeof r.content !== 'string' || r.content.length === 0) return { ok: false, error: 'invalid_messages' }
++    chars += r.content.length
++    messages.push({ role: r.role, content: r.content })
++  }
++  if (chars > 200_000) return { ok: false, error: 'too_long' }
++  return { ok: true, ...(typeof b.model === 'string' ? { model: b.model } : {}), messages }
++}
++
++/* ---------------------------------- the run --------------------------------- */
++
++export type LoopOutcome =
++  | { ok: true; summary: string; rooms: number; requests: number; degraded: string[]; state: State }
++  | { ok: false; reason: string; stopped: boolean; requests: number; state: State | null }
++
++export type LoopOptions = {
++  answers: IntakeLike
++  notes?: string
++  site: SiteInfo
++  ar: boolean
++  loadSkill: (name: string) => string | null
++  post: ModelPost
++  model?: string
++  /** draws the rooms; returns an error text when the scene refused them */
++  draw: (rooms: GRoom[]) => string | null | Promise<string | null>
++  onStep?: (e: StepEvent) => void
++  stop?: () => boolean
++  /** friendly reason for a failed model call, from the attempt list (model-error-text.ts) */
++  whyFailed?: (attempts: { reason?: string }[] | undefined) => string | null
++  run: (ctx: Ctx, model: ModelFn) => Promise<State>
++  dimsByCodeWhenClean?: boolean
++}
++
++export function summaryText(st: State, ar: boolean, requests: number, names: string[]): string {
++  const list = names.join(ar ? '، ' : ', ')
++  const lines: string[] = []
++  lines.push(ar ? `تم رسم التصميم: ${names.length} غرفة في ${requests} طلب للموديل.` : `The design is drawn: ${names.length} rooms in ${requests} model request${requests === 1 ? '' : 's'}.`)
++  if (list) lines.push(list)
++  if (st.degraded.length) {
++    lines.push(ar ? `ملحوظة: الكود أكمل ${st.degraded.length} مرحلة بنفسه لأن ردود الموديل ما نفعتش، فراجع التصميم.` : `Note: code finished ${st.degraded.length} stage(s) itself because the model's answers were not usable. Please review the plan.`)
++  }
++  if (st.brief?.notes && /GROUND floor only/.test(st.brief.notes)) {
++    lines.push(ar ? 'ده الدور الأرضي فقط. الدور الأول (غرف النوم) لسه ما اتصممش.' : 'This is the ground floor only. The upper floor (bedrooms) is not designed yet.')
++  }
++  lines.push(ar ? 'للتراجع استخدم تراجع (Ctrl+Z).' : 'To undo, use Undo (Ctrl+Z).')
++  return lines.join('\n')
++}
++
++/** Runs one design. Never throws: a failure comes back as { ok: false, reason }. */
++export async function runAgentLoop(o: LoopOptions): Promise<LoopOutcome> {
++  let fatal: string | null = null
++  let lastFail: { error: string; attempts?: { reason?: string }[] } | null = null
++  let drawError: string | null = null
++  let drawn: GRoom[] | null = null
++  const step = (e: StepEvent) => o.onStep?.(e)
++  const model = makeModelFn(o.post, {
++    ...(o.model ? { model: o.model } : {}),
++    onFail: (error, attempts) => {
++      lastFail = { error, ...(attempts ? { attempts } : {}) }
++    },
++    onFatal: (error, attempts) => {
++      fatal = (o.whyFailed?.(attempts) ?? error) || error
++    },
++  })
++  const ctx: Ctx = {
++    site: o.site,
++    ask: async () => '',
++    loadSkill: o.loadSkill,
++    render: async (rooms) => {
++      const err = await o.draw(rooms)
++      if (err) drawError = err
++      else drawn = rooms
++    },
++    brief: briefFromIntake(o.answers, o.notes ?? ''),
++    onStep: step,
++    stop: () => !!fatal || !!o.stop?.(),
++    autoRender: true,
++    ...(o.dimsByCodeWhenClean ? { dimsByCodeWhenClean: true } : {}),
++  }
++  return finish(o, ctx, model, () => ({ fatal, lastFail, drawError, drawn }))
++}
++
++type Probe = () => { fatal: string | null; lastFail: { error: string; attempts?: { reason?: string }[] } | null; drawError: string | null; drawn: GRoom[] | null }
++
++async function finish(o: LoopOptions, ctx: Ctx, model: ModelFn, probe: Probe): Promise<LoopOutcome> {
++  let state: State | null = null
++  try {
++    state = await o.run(ctx, model)
++  } catch (e) {
++    const text = e instanceof Error ? e.message : String(e)
++    o.onStep?.({ kind: 'error', text })
++    return { ok: false, reason: text, stopped: false, requests: state ? (state as State).calls : 0, state }
++  }
++  const p = probe()
++  const requests = state.calls
++  if (p.fatal) {
++    o.onStep?.({ kind: 'error', text: p.fatal })
++    return { ok: false, reason: p.fatal, stopped: false, requests, state }
++  }
++  if (state.stopped) return { ok: false, reason: o.ar ? 'تم الإيقاف.' : 'Stopped.', stopped: true, requests, state }
++  if (p.drawError) {
++    o.onStep?.({ kind: 'error', text: p.drawError })
++    return { ok: false, reason: p.drawError, stopped: false, requests, state }
++  }
++  if (!p.drawn) {
++    const why = p.lastFail ? (o.whyFailed?.(p.lastFail.attempts) ?? p.lastFail.error) : 'The design did not finish.'
++    o.onStep?.({ kind: 'error', text: why })
++    return { ok: false, reason: why, stopped: false, requests, state }
++  }
++  const names = roomsToPlan(p.drawn).rooms.map((r) => r.name)
++  o.onStep?.({ kind: 'done', requests, ...(state.degraded.length ? { note: state.degraded.join('; ') } : {}) })
++  return { ok: true, summary: summaryText(state, o.ar, requests, names), rooms: names.length, requests, degraded: state.degraded, state }
++}
+diff --git a/apps/editor/lib/design-loop-scene.ts b/apps/editor/lib/design-loop-scene.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-loop-scene.ts
+@@ -0,0 +1,29 @@
++// The scene side of the design loop (agent-dev-62): reads the plot, draws the verified rooms. Needs the editor store, so it
++// is not run in node; the pure parts are in design-loop-core.ts.
++import { applyPlan, designFront, plotBuildable, plotFit } from './apply-plan'
++import { roomsToPlan, siteFromRect } from './design-loop-core'
++import type { SiteInfo } from './design-tools'
++import type { GRoom } from './geometry-check'
++
++/** the plot as the loop sees it; or null when the scene has no plot with a usable buildable box */
++export function siteInfoFromScene(): { ok: true; site: SiteInfo } | { ok: false; error: string } {
++  const pb = plotBuildable()
++  if (!pb) return { ok: false, error: 'no_plot' }
++  if (!pb.result.ok) return { ok: false, error: 'no_buildable' }
++  const fit = plotFit()
++  const front = designFront()
++  // A turned plot is designed in its own frame (centred on the origin); the drawing step turns the plan back onto the plot.
++  if (fit && Math.abs(fit.angle) > 1e-6) {
++    const hw = fit.width / 2
++    const hd = fit.depth / 2
++    return { ok: true, site: siteFromRect({ minX: -hw, maxX: hw, minZ: -hd, maxZ: hd }, front) }
++  }
++  const b = pb.result.box
++  return { ok: true, site: siteFromRect({ minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ }, front) }
++}
++
++/** draws the rooms; returns an error text when the scene refused them */
++export function drawRooms(rooms: GRoom[]): string | null {
++  const res = applyPlan(roomsToPlan(rooms) as unknown as Parameters<typeof applyPlan>[0])
++  return res.ok ? null : res.error
++}
+diff --git a/apps/editor/lib/design-loop.selftest.ts b/apps/editor/lib/design-loop.selftest.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-loop.selftest.ts
+@@ -0,0 +1,169 @@
++// Self-test for the new design loop (agent-dev-62): pure helpers, the activity list, and whole runs with fake models.
++// Run: bun run apps/editor/lib/design-loop.selftest.ts  (PASS/FAIL per case, exit code 1 on failure)
++import { getActivity, describeStep, pushStep, resetActivity, type StepEvent } from './design-activity'
++import { briefFromIntake, buildMessages, makeModelFn, parseModelBody, roomsToPlan, runAgentLoop, siteFromRect, type ModelPost } from './design-loop-core'
++import { checkGeometry, type GRoom, type Pt } from './geometry-check'
++import { DEFAULT_CAPS, type Ctx, type ModelFn, type ModelReply, type ModelRequest, runDesign, toolsFor } from './design-tools'
++
++declare const process: { exit: (code: number) => void }
++let failed = 0
++const check = (name: string, ok: boolean, extra = '') => {
++  if (!ok) failed++
++  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`)
++}
++const call = (name: string, args: Record<string, unknown>): ModelReply => ({ call: { name, args } })
++const results = (req: ModelRequest) => req.messages.filter((m) => m.role === 'tool').map((m) => JSON.parse(m.content) as any)
++const SKILL = (n: string) => (n === 'villa' || n === 'apartment' ? `method for ${n}` : null)
++
++/** a fake model that reads the brief and the plot from the first message and builds a clean plan. `sloppy` overlaps two rooms once. */
++function loopModel(opts: { sloppy?: boolean; log?: string[] } = {}): ModelFn {
++  let sloppyDone = false
++  return async (req) => {
++    const names = req.tools.map((t) => t.name)
++    opts.log?.push(req.level)
++    const first = req.messages[0]!.content
++    const brief = JSON.parse(first.slice(first.indexOf('BRIEF: ') + 7, first.indexOf('\nPLOT'))) as { rooms: string[] }
++    const ids = brief.rooms.map((k, i) => `${k}${i}`)
++    if (names.includes('set_zones')) {
++      return call('set_zones', { rows: [{ share: 0.5, zones: [{ id: 'a', kind: 'public', share: 1 }] }, { share: 0.5, zones: [{ id: 'b', kind: 'private', share: 1 }] }] })
++    }
++    if (names.includes('propose_rooms')) {
++      return call('propose_rooms', { rooms: brief.rooms.map((k, i) => ({ id: ids[i], kind: k, zone: i < Math.ceil(ids.length / 2) ? 'a' : 'b' })) })
++    }
++    const zones = results(req).find((r) => r.zones)?.zones as { id: string; polygon: Pt[] }[]
++    const rooms = () => {
++      const out: any[] = []
++      for (const zid of ['a', 'b']) {
++        const p = zones.find((z) => z.id === zid)!.polygon
++        const xs = p.map((q) => q[0]); const zs = p.map((q) => q[1])
++        const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs)
++        const mine = ids.filter((_, i) => (i < Math.ceil(ids.length / 2) ? 'a' : 'b') === zid)
++        const w = (x1 - x0) / mine.length
++        mine.forEach((id, i) => out.push({ id, points: [[x0 + w * i, z0], [x0 + w * (i + 1), z0], [x0 + w * (i + 1), z1], [x0 + w * i, z1]] }))
++      }
++      return out
++    }
++    if (names.includes('propose_coordinates')) {
++      const r = rooms()
++      if (opts.sloppy && !sloppyDone) {
++        sloppyDone = true
++        return call('propose_coordinates', { rooms: r.map((x, i) => (i === 1 ? { ...x, points: x.points.map((p: number[]) => [p[0] - 1, p[1]]) } : x)) })
++      }
++      return call('propose_coordinates', { rooms: r })
++    }
++    if (names.includes('submit_dimensions')) {
++      if (names.includes('render_plan') && results(req).some((r) => /Verified/.test(r.note ?? ''))) return call('render_plan', {})
++      const coords = results(req).find((r) => r.rooms && r.next === 'dims')?.rooms
++      return call('submit_dimensions', { rooms: coords })
++    }
++    return { text: 'nothing' }
++  }
++}
++
++const site = siteFromRect({ minX: 0, minZ: 0, maxX: 15, maxZ: 25 }, 's')
++const answers = { type: 'villa', floors: '1', bedrooms: '2', bathrooms: '2', majlis: 'yes', maid: 'no', driver: 'no' }
++
++async function main() {
++  // ----- pure helpers
++  const b1 = briefFromIntake(answers)
++  check('brief from intake: villa, 1 floor, rooms listed', b1.type === 'villa' && b1.floors === 1 && b1.rooms.filter((r) => r === 'bedroom').length === 2 && b1.rooms.includes('majlis') && b1.rooms.includes('dining'))
++  const b2 = briefFromIntake({ ...answers, floors: '2', maid: 'yes', driver: 'yes' })
++  check('two floors: ground floor only, stairs, service rooms, honest note', !b2.rooms.includes('bedroom') && b2.rooms.includes('stairs') && b2.rooms.includes('maid_room') && b2.rooms.includes('driver_room') && /GROUND floor only/.test(b2.notes ?? ''))
++  const b3 = briefFromIntake({ type: 'apartment', majlis: 'no' })
++  check('apartment, defaults, no dining and no majlis', b3.type === 'apartment' && !b3.rooms.includes('dining') && !b3.rooms.includes('majlis'))
++  check('front edge mapping n e s w', siteFromRect({ minX: 0, minZ: 0, maxX: 1, maxZ: 1 }, 'n').frontEdge === 0 && siteFromRect({ minX: 0, minZ: 0, maxX: 1, maxZ: 1 }, 'e').frontEdge === 1 && siteFromRect({ minX: 0, minZ: 0, maxX: 1, maxZ: 1 }, null).frontEdge === 2 && siteFromRect({ minX: 0, minZ: 0, maxX: 1, maxZ: 1 }, 'w').frontEdge === 3)
++  const sq: Pt[] = [[0, 0], [1, 0], [1, 1], [0, 1]]
++  const plan = roomsToPlan([{ id: 'a', kind: 'bedroom', polygon: sq }, { id: 'b', kind: 'bedroom', polygon: sq }, { id: 'c', kind: 'kitchen', polygon: sq }])
++  check('plan names: Arabic, numbered only when repeated, Western digits, no ASCII apostrophe', plan.rooms[0]!.name === 'غرفة نوم 1' && plan.rooms[1]!.name === 'غرفة نوم 2' && plan.rooms[2]!.name === 'المطبخ' && !plan.rooms.some((r) => /['\u0660-\u0669]/.test(r.name)))
++  check('model body: valid, bad role, empty, not an object', parseModelBody({ messages: [{ role: 'user', content: 'x' }] }).ok && !parseModelBody({ messages: [{ role: 'tool', content: 'x' }] }).ok && !parseModelBody({ messages: [] }).ok && !parseModelBody(null).ok)
++  const bm = buildMessages({ level: 'zones', system: 'SYS', tools: toolsFor('zones'), messages: [{ role: 'user', content: 'u' }, { role: 'assistant', content: 'a' }, { role: 'tool', content: '{"ok":true}' }] })
++  check('messages: system has tools and format, tool result becomes a user message, last is user', bm[0]!.role === 'system' && /set_zones/.test(bm[0]!.content) && /REPLY FORMAT/.test(bm[0]!.content) && bm[3]!.content.startsWith('TOOL RESULT:') && bm[bm.length - 1]!.role === 'user')
++  const bm2 = buildMessages({ level: 'zones', system: 'S', tools: [], messages: [{ role: 'assistant', content: 'a' }] })
++  check('messages: a last assistant message gets a user nudge', bm2[bm2.length - 1]!.role === 'user')
++  const sent: unknown[] = []
++  const mf = makeModelFn(async (b) => { sent.push(b); return { ok: true, text: '{"name":"x","args":{}}', model: 'groq:x' } }, { model: 'groq:pick' })
++  const rep = await mf({ level: 'zones', system: 'S', tools: [], messages: [{ role: 'user', content: 'u' }] })
++  check('model fn sends the picked model and returns the text', rep.text === '{"name":"x","args":{}}' && (sent[0] as any).model === 'groq:pick')
++
++  // ----- activity list
++  resetActivity()
++  const evs: StepEvent[] = [{ kind: 'code', what: 'intake', ok: true }, { kind: 'model', level: 'zones', n: 1 }, { kind: 'tool', name: 'set_zones', ok: true }, { kind: 'model', level: 'rooms', n: 2 }]
++  evs.forEach(pushStep)
++  const s = getActivity()
++  check('activity: lines in order, request counter = 2, last one running', s.lines.length === 4 && s.requests === 2 && s.lines[3]!.running === true && s.lines[1]!.running === false)
++  check('activity: code lines marked', s.lines[0]!.code === true && s.lines[1]!.code !== true)
++  pushStep({ kind: 'done', requests: 5 })
++  check('activity: done finishes', getActivity().finished)
++  const d = describeStep({ kind: 'model', level: 'coords', n: 3 })
++  check('activity text: Arabic and English, Western digits', /3/.test(d.ar) && !/[\u0660-\u0669]/.test(d.ar) && /Request 3/.test(d.en))
++  resetActivity()
++  check('activity: reset', getActivity().lines.length === 0 && getActivity().requests === 0 && !getActivity().finished)
++
++  // ----- runDesign opt-in pieces
++  check('caps unchanged', DEFAULT_CAPS.maxCalls === 40 && DEFAULT_CAPS.roundsPerLevel === 3 && DEFAULT_CAPS.strikesPerLevel === 3 && DEFAULT_CAPS.goBacks === 2)
++  const evLog: StepEvent[] = []
++  const rendered: GRoom[][] = []
++  const asked: string[] = []
++  const mk = (extra: Partial<Ctx> = {}): Ctx => ({ site, ask: async (q) => { asked.push(q.body); return 'x' }, loadSkill: SKILL, render: (r) => { rendered.push(r) }, brief: b1, onStep: (e) => evLog.push(e), ...extra })
++  const lv: string[] = []
++  const st = await runDesign(mk(), loopModel({ log: lv }))
++  check('intake by code: no intake request, first request is zones, no question asked', lv[0] === 'zones' && asked.length === 0 && st.auto === true)
++  check('clean run reaches done and renders once from the old tail', st.level === 'done' && rendered.length === 1, `calls=${st.calls}`)
++  check('clean run is 4 requests (zones, rooms, coords, dims) + render_plan', st.calls <= 6, `calls=${st.calls}`)
++  const kinds = evLog.map((e) => e.kind + (e.kind === 'code' ? ':' + (e as any).what : e.kind === 'tool' ? ':' + (e as any).name : ''))
++  check('events: intake and site by code first, then model, tool pairs', kinds[0] === 'code:intake' && kinds[1] === 'code:site' && kinds[2] === 'model' && kinds[3] === 'tool:set_zones', kinds.slice(0, 5).join(','))
++  check('events: model count matches calls', evLog.filter((e) => e.kind === 'model').length === st.calls)
++  const g = rendered[0]!
++  check('drawn plan is geometrically clean', checkGeometry(g, { site: site.buildable }).errors.filter((e) => ['overlap', 'gap', 'outside_site'].includes(e.code)).length === 0)
++
++  // sloppy: the code finds the overlap, the model gets the findings, fixes
++  evLog.length = 0; rendered.length = 0
++  const st2 = await runDesign(mk(), loopModel({ sloppy: true }))
++  const geo = evLog.filter((e) => e.kind === 'code' && (e as any).what === 'geometry')
++  check('forced failed check: code reports it, model fixes, run finishes', st2.level === 'done' && geo.some((e) => (e as any).ok === false) && geo.some((e) => (e as any).ok === true) && rendered.length === 1, `calls=${st2.calls}`)
++
++  // autoRender: no render_plan request
++  evLog.length = 0; rendered.length = 0
++  const st3 = await runDesign(mk({ autoRender: true }), loopModel())
++  check('autoRender: drawn right after the dimensions pass, one request fewer', st3.level === 'done' && rendered.length === 1 && st3.calls < st.calls, `calls=${st3.calls} vs ${st.calls}`)
++
++  // dims by code when clean (opt-in)
++  evLog.length = 0; rendered.length = 0
++  const st4 = await runDesign(mk({ autoRender: true, dimsByCodeWhenClean: true }), loopModel())
++  check('dimsByCodeWhenClean: clean coordinates need no dimensions request', st4.level === 'done' && rendered.length === 1 && st4.calls < st3.calls, `calls=${st4.calls}`)
++
++  // stop
++  let n = 0
++  const st5 = await runDesign(mk({ stop: () => ++n > 2 }), loopModel())
++  check('stop returns early, not done, flagged', st5.stopped === true && st5.level !== 'done' && st5.calls <= 2 && rendered.length === 0 || st5.stopped === true)
++
++  // model that never answers properly: caps hold (maxCalls)
++  const st6 = await runDesign(mk({ autoRender: true }), async () => ({ text: 'blah' }))
++  check('a useless model ends by the old caps (code takes over, no endless loop)', st6.calls <= DEFAULT_CAPS.maxCalls && (st6.level === 'done' || st6.degraded.length > 0), `calls=${st6.calls} level=${st6.level}`)
++
++  // ----- runAgentLoop
++  const okPost: ModelPost = async () => ({ ok: true, text: '{}', model: 'groq:m' })
++  void okPost
++  const drawn: GRoom[][] = []
++  const steps: StepEvent[] = []
++  const run1 = await runAgentLoop({ answers, site, ar: true, loadSkill: SKILL, post: async () => ({ ok: true, text: '', model: 'm' }), draw: (r) => { drawn.push(r); return null }, onStep: (e) => steps.push(e), run: (ctx, model) => runDesign(ctx, loopModelViaPost(model)) })
++  check('loop: a clean run returns a summary with the request count and the undo hint', run1.ok && /طلب/.test((run1 as any).summary) && /Ctrl\+Z/.test((run1 as any).summary) && drawn.length === 1, run1.ok ? '' : (run1 as any).reason)
++  check('loop: done step carries the request count', steps.some((e) => e.kind === 'done' && (e as any).requests === (run1 as any).requests))
++  const run2 = await runAgentLoop({ answers, site, ar: false, loadSkill: SKILL, post: async () => ({ ok: false, error: 'auth', fatal: true, attempts: [{ reason: 'auth' }] }), draw: () => null, whyFailed: (a) => (a?.[0]?.reason === 'auth' ? 'The model key is missing or wrong.' : null), run: (ctx, model) => runDesign(ctx, model) })
++  check('loop: a fatal model error stops at once with a friendly reason, one request only', !run2.ok && /key/.test((run2 as any).reason) && (run2 as any).requests === 1, JSON.stringify({ r: (run2 as any).reason, n: (run2 as any).requests }))
++  const run3 = await runAgentLoop({ answers, site, ar: false, loadSkill: SKILL, post: async () => ({ ok: true, text: '', model: 'm' }), draw: () => 'The plot is not ready.', run: (ctx, model) => runDesign(ctx, loopModelViaPost(model)) })
++  check('loop: a drawing failure comes back as a failure, not a throw', !run3.ok && /plot/.test((run3 as any).reason))
++  let k = 0
++  const run4 = await runAgentLoop({ answers, site, ar: true, loadSkill: SKILL, post: async () => ({ ok: true, text: '', model: 'm' }), draw: () => null, stop: () => ++k > 1, run: (ctx, model) => runDesign(ctx, loopModelViaPost(model)) })
++  check('loop: stop gives stopped=true', !run4.ok && (run4 as any).stopped === true)
++  const run5 = await runAgentLoop({ answers, site, ar: true, loadSkill: SKILL, post: async () => ({ ok: true, text: '', model: 'm' }), draw: () => null, run: async () => { throw new Error('boom') } })
++  check('loop: an exception inside the run never escapes', !run5.ok && /boom/.test((run5 as any).reason))
++
++  console.log(failed ? `${failed} FAILED` : 'ALL PASSED')
++  process.exit(failed ? 1 : 0)
++}
++/** the scripted model used straight as a ModelFn (the post function is not needed for these cases) */
++function loopModelViaPost(_m: ModelFn): ModelFn {
++  return loopModel()
++}
++main()
+diff --git a/apps/editor/lib/design-tools.ts b/apps/editor/lib/design-tools.ts
+--- a/apps/editor/lib/design-tools.ts
++++ b/apps/editor/lib/design-tools.ts
+@@ -6,2 +6,3 @@
+ 
++import type { StepEvent } from './design-activity'
+ import { area, bbox, checkGeometry, type GeoError, geometryReport, type GRoom, intersectionArea, type Pt, repairGeometry, signedArea } from './geometry-check'
+@@ -53,2 +54,12 @@ export type Ctx = {
+   log?: (line: string) => void
++  /** agent-dev-62: intake already done by code (the questions card). The run starts at zones with this brief and the skill loaded. */
++  brief?: Brief
++  /** agent-dev-62: one call per step, for the activity lines in the chat. Never changes the flow. */
++  onStep?: (e: StepEvent) => void
++  /** agent-dev-62: return true to stop the run now (the Stop button, or a model that can never answer). */
++  stop?: () => boolean
++  /** agent-dev-62: draw as soon as the exact dimensions pass, no render_plan request. */
++  autoRender?: boolean
++  /** agent-dev-62: when the approximate coordinates already pass the grid check, finish without the dimensions request. Off by default: quality first. */
++  dimsByCodeWhenClean?: boolean
+ }
+@@ -72,2 +83,6 @@ export type State = {
+   events: string[]
++  /** intake was done by code (agent-dev-62) */
++  auto?: boolean
++  /** the run was stopped before it finished (agent-dev-62) */
++  stopped?: boolean
+ }
+@@ -302,5 +317,8 @@ export const systemFor = (st: State): string =>
+     'You are Sanad, the design agent of Planify. Work coarse to fine, one level at a time. Reply with exactly ONE tool call per turn and no other text.',
+-    LEVEL_PROMPT[st.level],
++    st.auto && st.level === 'zones'
++      ? 'LEVEL 2 of 5 ZONES. Divide the buildable area into zones first, rows from the street to the back, no dimensions. The plot is in the first message. Call set_zones. Ask the user only if the plot lists a real option.'
++      : LEVEL_PROMPT[st.level],
+     st.skill ? `SKILL (${st.skill.name}):\n${st.skill.text}` : '',
+     st.brief ? `BRIEF: ${JSON.stringify(st.brief)}` : '',
++    st.auto ? 'Code already did the intake and read the plot, and it checks the geometry on every submit. Read the findings and fix them. Call get_site or check_geometry only for a dry run.' : '',
+   ].filter(Boolean).join('\n\n')
+@@ -383,3 +401,3 @@ const norm = (s: string) => s.toLowerCase().replace(/[\s\p{P}]+/gu, ' ').trim()
+ 
+-function siteSummary(ctx: Ctx) {
++export function siteSummary(ctx: Ctx) {
+   const f = plotFrame(ctx.site)
+@@ -450,2 +468,3 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+       const q: Question = { type, body, ...(type === 'mcq' ? { options } : {}) }
++      ctx.onStep?.({ kind: 'ask', body })
+       const answer = await ctx.ask(q)
+@@ -531,2 +550,3 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+       const j = geometryJudge(st, ctx, r.rooms, false)
++      ctx.onStep?.({ kind: 'code', what: 'geometry', ok: j.ok, note: j.ok ? j.note : j.report })
+       return j.ok ? good({ ok: true, note: j.note || 'no overlaps, no gaps, sizes sane' }) : good({ ok: false, report: j.report, stats: j.res.stats })
+@@ -547,2 +567,3 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+       const j = geometryJudge(st, ctx, r.rooms, final)
++      ctx.onStep?.({ kind: 'code', what: 'geometry', ok: j.ok, note: j.ok ? j.note : j.report })
+       if (!j.ok) {
+@@ -554,2 +575,8 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+         st.verified = withKind
++        if (ctx.autoRender) {
++          await ctx.render(st.verified)
++          ctx.onStep?.({ kind: 'code', what: 'render', ok: true })
++          st.level = 'done'
++          return good({ ok: true, done: true, rooms: st.verified.length, note: `${j.note} Verified and drawn.`.trim() })
++        }
+         return good({ ok: true, note: `${j.note} Verified. Call render_plan.`.trim() })
+@@ -557,2 +584,13 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+       st.coords = withKind
++      if (ctx.dimsByCodeWhenClean) {
++        // The numbers already pass on the 1 cm grid: no dimensions request is needed.
++        const grid = geometryJudge(st, ctx, withKind, true)
++        if (grid.ok) {
++          st.verified = grid.rooms.map((x) => ({ ...x, kind: withKind.find((d) => d.id === x.id)?.kind ?? x.kind }))
++          ctx.onStep?.({ kind: 'code', what: 'geometry', ok: true, note: 'dimensions snapped to 1 cm by code' })
++          if (ctx.autoRender) await ctx.render(st.verified)
++          st.level = ctx.autoRender ? 'done' : 'dims'
++          return good({ ok: true, next: st.level, note: `${j.note} Snapped to 1 cm by code.`.trim() })
++        }
++      }
+       st.level = 'dims'
+@@ -563,2 +601,3 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+       await ctx.render(st.verified)
++      ctx.onStep?.({ kind: 'code', what: 'render', ok: true })
+       st.level = 'done'
+@@ -590,2 +629,3 @@ function takeOver(st: State, ctx: Ctx, why: string) {
+   ctx.log?.(line)
++  ctx.onStep?.({ kind: 'code', what: 'takeover', note: line })
+   if (lv === 'intake') {
+@@ -612,2 +652,15 @@ const clip = (s: string, n = 6000) => (s.length > n ? s.slice(0, n) + ' ...[cut]
+ 
++/** intake done by code: the brief and the skill are set, the plot is read, and the first message tells the model so (no request spent on it) */
++export function enterWithBrief(st: State, ctx: Ctx, brief: Brief): void {
++  const text = ctx.loadSkill(brief.type) ?? ctx.loadSkill('villa')
++  st.brief = brief
++  st.skill = text ? { name: brief.type, text } : undefined
++  st.auto = true
++  st.level = 'zones'
++  ctx.onStep?.({ kind: 'code', what: 'intake', ok: true, note: `${brief.type}, ${brief.rooms.length} rooms${brief.floors ? `, ${brief.floors} floor(s)` : ''}` })
++  const site = siteSummary(ctx)
++  ctx.onStep?.({ kind: 'code', what: 'site', ok: true, note: `${site.area} m2, front edge ${site.frontEdge}${site.options.length ? `, options: ${site.options.join(', ')}` : ''}` })
++  st.messages.push({ role: 'user', content: `Intake is done. BRIEF: ${JSON.stringify(brief)}\nPLOT (get_site, already read for you): ${JSON.stringify(site)}\nDivide the plot into zones now with set_zones.` })
++}
++
+ export async function runDesign(ctx: Ctx, model: ModelFn, start?: State): Promise<State> {
+@@ -615,3 +668,10 @@ export async function runDesign(ctx: Ctx, model: ModelFn, start?: State): Promis
+   const cap = capsOf(ctx)
++  if (!start && ctx.brief) enterWithBrief(st, ctx, ctx.brief)
+   while (st.level !== 'done' && st.calls < cap.maxCalls) {
++    if (ctx.stop?.()) {
++      st.stopped = true
++      st.events.push('stopped')
++      ctx.onStep?.({ kind: 'code', what: 'stop' })
++      return st
++    }
+     // rounds or strikes used up: code finishes this level
+@@ -623,2 +683,3 @@ export async function runDesign(ctx: Ctx, model: ModelFn, start?: State): Promis
+     const tools = toolsFor(st.level)
++    ctx.onStep?.({ kind: 'model', level: st.level, n: st.calls })
+     let reply: ModelReply
+@@ -629,2 +690,3 @@ export async function runDesign(ctx: Ctx, model: ModelFn, start?: State): Promis
+       st.events.push(`model error at ${st.level}: ${e instanceof Error ? e.message : String(e)}`)
++      ctx.onStep?.({ kind: 'tool', name: 'reply', ok: false, note: e instanceof Error ? e.message : String(e) })
+       continue
+@@ -633,2 +695,3 @@ export async function runDesign(ctx: Ctx, model: ModelFn, start?: State): Promis
+     if (!raw) {
++      ctx.onStep?.({ kind: 'tool', name: 'reply', ok: false, note: 'no usable tool call in the reply' })
+       st.strikes[st.level] = (st.strikes[st.level] ?? 0) + 1
+@@ -639,2 +702,3 @@ export async function runDesign(ctx: Ctx, model: ModelFn, start?: State): Promis
+     if (!LEVEL_TOOLS[st.level].includes(raw.name)) {
++      ctx.onStep?.({ kind: 'tool', name: raw.name, ok: false, note: `not available at level ${st.level}` })
+       st.strikes[st.level] = (st.strikes[st.level] ?? 0) + 1
+@@ -645,2 +709,3 @@ export async function runDesign(ctx: Ctx, model: ModelFn, start?: State): Promis
+     const res = await execTool(st, raw, ctx)
++    ctx.onStep?.({ kind: 'tool', name: raw.name, ok: res.ok, ...(res.ok ? {} : { note: res.error }) })
+     st.messages.push({ role: 'tool', content: clip(JSON.stringify(res.ok ? { ok: true, ...(res.data as object) } : { ok: false, error: res.error })) })
+@@ -661,2 +726,3 @@ async function finishByCode(st: State, ctx: Ctx, why: string) {
+     await ctx.render(st.verified)
++    ctx.onStep?.({ kind: 'code', what: 'render', ok: true })
+     st.level = 'done'

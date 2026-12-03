@@ -1,8 +1,10 @@
 'use client'
 
-import type { AssetInput } from '@pascal-app/core'
+import { type AssetInput, useLocale } from '@pascal-app/core'
 import { resolveCdnUrl } from '@pascal-app/viewer'
 import { useEffect } from 'react'
+import { itemDisplayName } from './../../../lib/saudi-catalog'
+import { uiFlag } from './../../../lib/ui-flags'
 import { triggerSFX } from './../../../lib/sfx-bus'
 import { cn } from './../../../lib/utils'
 import useEditor, { type CatalogCategory } from './../../../store/use-editor'
@@ -32,6 +34,7 @@ export function ItemCatalog({
   emptyState?: React.ReactNode
 }) {
   const selectedItem = useEditor((state) => state.selectedItem)
+  const arabic = useLocale().startsWith('ar') && uiFlag('saudiCatalog')
   const filteredItems = filterCatalogItems({ category, items: itemsOverride, overrideItems, search, activePlacementTag, activeFunctionalTag })
 
   if (filteredItems.length === 0 && emptyState) {
@@ -72,8 +75,8 @@ export function ItemCatalog({
                 <SnapTargetBadge className="absolute right-1 bottom-1" target={snapTarget} />
               )}
             </div>
-            <span className="truncate px-0.5 text-left font-medium text-[11px] text-muted-foreground group-hover:text-foreground">
-              {item.name}
+            <span className="truncate px-0.5 text-start font-medium text-[11px] text-muted-foreground group-hover:text-foreground">
+              {itemDisplayName(item, arabic)}
             </span>
           </button>
         )

@@ -1,0 +1,112 @@
+{
+ "metadata": {
+  "id": "house_16x16_2bed",
+  "label": "EXAMPLE written by the assistant as a starting pattern. Not an approved or engineered design.",
+  "building_type": "villa",
+  "floor": "ground",
+  "plot_dimensions": {
+   "width": 16,
+   "depth": 16
+  },
+  "rooms_area_sqm": 121.0,
+  "bedrooms": 2,
+  "features": [],
+  "design_rationale": "Compact house without a majlis. Living and dining open from the entrance, hall between them and the two bedrooms."
+ },
+ "rooms": [
+  {
+   "name": "Entrance",
+   "type": "entrance",
+   "x": 0,
+   "z": 0,
+   "w": 1.8,
+   "d": 4.5
+  },
+  {
+   "name": "Living",
+   "type": "living",
+   "x": 1.8,
+   "z": 0,
+   "w": 3.6,
+   "d": 4.5
+  },
+  {
+   "name": "Dining",
+   "type": "dining",
+   "x": 5.4,
+   "z": 0,
+   "w": 2.8,
+   "d": 4.5
+  },
+  {
+   "name": "Kitchen",
+   "type": "kitchen",
+   "x": 8.2,
+   "z": 0,
+   "w": 2.8,
+   "d": 4.5
+  },
+  {
+   "name": "Hall",
+   "type": "hall",
+   "x": 0,
+   "z": 4.5,
+   "w": 11.0,
+   "d": 1.5
+  },
+  {
+   "name": "Bed 1",
+   "type": "bed",
+   "x": 0,
+   "z": 6.0,
+   "w": 3.9,
+   "d": 5
+  },
+  {
+   "name": "Bath 1",
+   "type": "bath",
+   "x": 3.9,
+   "z": 6.0,
+   "w": 1.5,
+   "d": 5
+  },
+  {
+   "name": "Bed 2",
+   "type": "bed",
+   "x": 5.4,
+   "z": 6.0,
+   "w": 4.1,
+   "d": 5
+  },
+  {
+   "name": "Bath 2",
+   "type": "bath",
+   "x": 9.5,
+   "z": 6.0,
+   "w": 1.5,
+   "d": 5
+  }
+ ],
+ "adjacency": [
+  {
+   "a": "Kitchen",
+   "b": "Dining",
+   "rule": "adjacent"
+  },
+  {
+   "a": "Living",
+   "b": "Dining",
+   "rule": "adjacent"
+  },
+  {
+   "a": "Bed 1",
+   "b": "Bath 1",
+   "rule": "adjacent"
+  },
+  {
+   "a": "Bed 2",
+   "b": "Bath 2",
+   "rule": "adjacent"
+  }
+ ]
+}

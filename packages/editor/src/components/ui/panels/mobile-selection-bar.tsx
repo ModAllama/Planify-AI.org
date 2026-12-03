@@ -42,7 +42,7 @@ export function MobileSelectionBar({
       <button
         aria-label={i18n._({ id: 'editor.panels.mobileSelectionBar.editResolvedlabel', message: 'Edit {resolvedLabel}', values: { resolvedLabel } })}
         className={cn(
-          'flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-black/5 dark:hover:bg-white/8',
+          'flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-start transition-colors hover:bg-black/5 dark:hover:bg-white/8',
         )}
         onClick={onEdit}
         type="button"
@@ -57,7 +57,7 @@ export function MobileSelectionBar({
         <span className="truncate font-medium text-foreground text-sm">{resolvedLabel}</span>
       </button>
 
-      <div className="flex items-center gap-0.5 border-border/40 border-l pl-1">
+      <div className="flex items-center gap-0.5 border-border/40 border-s ps-1">
         {onMove && (
           <button
             aria-label={i18n._({ id: 'editor.panels.mobileSelectionBar.move', message: 'Move' })}

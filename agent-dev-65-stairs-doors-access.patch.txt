@@ -1,0 +1,657 @@
+diff --git a/apps/editor/lib/design-access.selftest.ts b/apps/editor/lib/design-access.selftest.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-access.selftest.ts
+@@ -0,0 +1,78 @@
++// Self-test for design-access.ts (agent-dev-65): shared walls, doors, outside doors, windows, unreachable rooms.
++// Run: bun run apps/editor/lib/design-access.selftest.ts  (PASS/FAIL per case, exit code 1 on failure)
++import { accessReport, MIN_DOOR_WALL, planOpenings, sharedWalls } from './design-access'
++import type { GRoom, Pt } from './geometry-check'
++
++declare const process: { exit: (code: number) => void }
++let failed = 0
++const check = (name: string, ok: boolean, extra = '') => {
++  if (!ok) failed++
++  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`)
++}
++const rc = (x0: number, z0: number, x1: number, z1: number): Pt[] => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]
++const room = (id: string, kind: string, b: [number, number, number, number]): GRoom => ({ id, kind, polygon: rc(...b) })
++// plot 15 x 25, the street is the z = 25 side (edge 2)
++const site = { buildable: rc(0, 0, 15, 25), frontEdge: 2 }
++const villa: GRoom[] = [
++  room('majlis', 'majlis', [0, 18, 6, 25]),
++  room('hall', 'hall', [6, 20, 10, 25]),
++  room('wc', 'guest_toilet', [10, 22, 13, 25]),
++  room('stairs', 'stairs', [10, 17, 13, 22]),
++  room('living', 'living', [6, 10, 10, 20]),
++  room('kitchen', 'kitchen', [10, 10, 15, 17]),
++  room('dining', 'dining', [0, 10, 6, 18]),
++  room('bed1', 'bedroom', [0, 0, 6, 10]),
++  room('bed2', 'bedroom', [6, 0, 10, 10]),
++  room('bath', 'bathroom', [10, 0, 15, 5]),
++  room('maid', 'maid_room', [10, 5, 15, 10]),
++]
++
++const sw = sharedWalls([room('a', 'x', [0, 0, 4, 4]), room('b', 'x', [4, 1, 8, 6]), room('c', 'x', [4, 4, 8, 8])])
++check('shared walls: a|b share 3 m, b|c share 2 m on two walls, a|c touch at a point only', sw.filter((x) => x.a === 'a' && x.b === 'b').length === 1 && sw.find((x) => x.a === 'a')!.length === 3 && sw.filter((x) => x.a === 'b' && x.b === 'c').length === 2 && !sw.some((x) => x.a === 'a' && x.b === 'c'), JSON.stringify(sw.map((x) => [x.a, x.b, Math.round(x.length * 100) / 100])))
++
++const r = planOpenings(villa, site)
++const doors = r.openings.filter((o) => o.type === 'door')
++const wins = r.openings.filter((o) => o.type === 'window')
++check('every room of the villa can be reached', r.unreachable.length === 0, JSON.stringify(r.unreachable))
++check('the hall has the outside door, on the street side edge', r.entrances.length === 1 && r.entrances[0] === 'hall' && doors.some((d) => d.room === 'hall' && !d.to && d.width === 1))
++const hallDoor = doors.find((d) => d.room === 'hall' && !d.to)!
++check('outside door sits on the z = 25 edge (edge 2 of the hall polygon)', hallDoor.edge === 2 && hallDoor.at > 0.2 && hallDoor.at < 0.8, JSON.stringify(hallDoor))
++check('10 inside doors (one per room except the hall)', doors.filter((d) => d.to).length === 10, String(doors.filter((d) => d.to).length))
++check('no bedroom is a way through to another bedroom', !doors.some((d) => d.room.startsWith('bed') && d.to?.startsWith('bed')))
++check('bathroom opens from the bedroom next to it, not from the kitchen or the maid room', doors.some((d) => d.to === 'bath' && d.room === 'bed2'))
++check('guest toilet opens from the hall', doors.some((d) => d.to === 'wc' && d.room === 'hall'))
++check('maid room opens from the kitchen', doors.some((d) => d.to === 'maid' && d.room === 'kitchen'))
++check('stairs open from a passable room, never the other way', doors.some((d) => d.to === 'stairs') && !doors.some((d) => d.room === 'stairs'))
++check('small rooms get the small door', doors.filter((d) => d.to === 'wc' || d.to === 'bath').every((d) => d.width === 0.8))
++check('every door position is inside its wall (0 to 1)', doors.every((d) => d.at > 0 && d.at < 1))
++check('windows: none on a wall that is shared, none for the stairs, one per habitable room that has an outer wall', wins.length >= 6 && !wins.some((w) => w.room === 'stairs') && new Set(wins.map((w) => w.room)).size === wins.length, `${wins.length}: ${wins.map((w) => w.room).join(',')}`)
++check('the window of a room is on a free wall (bed1: left side x = 0 or bottom z = 0)', (() => { const w = wins.find((x) => x.room === 'bed1'); if (!w) return false; const p0 = villa.find((x) => x.id === 'bed1')!.polygon[w.edge]!; const p1 = villa.find((x) => x.id === 'bed1')!.polygon[(w.edge + 1) % 4]!; return (p0[0] === 0 && p1[0] === 0) || (p0[1] === 0 && p1[1] === 0) })())
++check('the report is null when all can be reached', accessReport(villa, site) === null)
++
++// trouble: a bedroom that only touches another bedroom
++const bad: GRoom[] = [
++  room('hall', 'hall', [0, 20, 6, 25]),
++  room('living', 'living', [0, 10, 6, 20]),
++  room('bed1', 'bedroom', [6, 10, 12, 20]),
++  room('bed2', 'bedroom', [12, 10, 18, 20]),
++]
++const rb = accessReport(bad, { buildable: rc(0, 0, 18, 25), frontEdge: 2 })
++check('a bedroom behind another bedroom gets a finding that names it and says what to do', !!rb && /bed2/.test(rb) && /shared wall/.test(rb) && !/bed1 \(/.test(rb), rb ?? 'null')
++// trouble: nobody touches the street
++const noStreet: GRoom[] = [room('living', 'living', [0, 0, 6, 10]), room('bed', 'bedroom', [6, 0, 12, 10])]
++const rn = accessReport(noStreet, { buildable: rc(0, 0, 12, 25), frontEdge: 2 })
++check('no room on the street side: the finding says so', !!rn && /ENTRANCE/.test(rn))
++// a wall shorter than a door
++const tight: GRoom[] = [room('hall', 'hall', [0, 20, 6, 25]), room('bath', 'bathroom', [5.2, 18, 8, 20.5])]
++check(`a shared wall under ${MIN_DOOR_WALL} m takes no door`, planOpenings(tight, { buildable: rc(0, 0, 8, 25), frontEdge: 2 }).unreachable.some((u) => u.id === 'bath'))
++
++// twin villas: A and B never connect to each other, each has its own entrance
++const mirror = (rooms: GRoom[], mid: number): GRoom[] => rooms.map((x) => ({ ...x, id: `${x.id}@b`, polygon: x.polygon.map((p): Pt => [2 * mid - p[0], p[1]]).reverse() }))
++const half = villa.map((x) => ({ ...x, id: `${x.id}@a` }))
++const twin = [...half, ...mirror(villa, 15)]
++const rt = planOpenings(twin, { buildable: rc(0, 0, 30, 25), frontEdge: 2 })
++check('twin: both villas reachable, two entrances, no door between the villas', rt.unreachable.length === 0 && rt.entrances.length === 2 && !rt.openings.some((o) => o.to && o.to.slice(-2) !== o.room.slice(-2)), JSON.stringify(rt.unreachable))
++check('twin: windows only on outer walls, none on the party wall (x = 15)', rt.openings.filter((o) => o.type === 'window').every((w) => { const R = twin.find((x) => x.id === w.room)!; const p0 = R.polygon[w.edge]!; const p1 = R.polygon[(w.edge + 1) % R.polygon.length]!; return !(p0[0] === 15 && p1[0] === 15) }))
++
++console.log(failed ? `${failed} FAILED` : 'ALL PASSED')
++process.exit(failed ? 1 : 0)
+diff --git a/apps/editor/lib/design-access.ts b/apps/editor/lib/design-access.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-access.ts
+@@ -0,0 +1,257 @@
++// Doors, windows and access for a drawn plan (agent-dev-65). Pure code, no scene, no model.
++//   planOpenings  finds the shared walls, puts a door where two rooms should connect, an outside door on the street side,
++//                 a window on an outer wall of each habitable room, and lists rooms that nobody can walk into.
++//   accessReport  the same check as a short text for the model (the rooms with no way in and what to change).
++// The sizes are ordinary defaults, not building-code numbers; change them in OPENING_SIZES. Nothing here claims to meet a code.
++import type { GRoom, Pt } from './geometry-check'
++
++export type PlacedOpening = { id: string; type: 'door' | 'window'; room: string; edge: number; at: number; width: number; to?: string }
++export type AccessResult = {
++  openings: PlacedOpening[]
++  /** rooms nobody can walk into (no door could be placed) */
++  unreachable: { id: string; kind: string }[]
++  /** rooms with an outside door */
++  entrances: string[]
++  /** a problem that is not a single room, for example no room touches the street side */
++  notes: string[]
++}
++
++export const OPENING_SIZES = { door: 0.9, doorSmall: 0.8, doorOutside: 1.0, window: 1.2, windowSmall: 0.6 }
++/** a shared wall shorter than this cannot take a door (door width plus a little wall on each side) */
++export const MIN_DOOR_WALL = 1.2
++
++const PASSABLE = new Set(['hall', 'corridor', 'living', 'family_living', 'dining', 'guest_entrance', 'kitchen', 'majlis_hall'])
++const LEAF = new Set(['bathroom', 'guest_toilet', 'dressing', 'store', 'laundry', 'maid_room', 'driver_room', 'prep_kitchen'])
++const SMALL = new Set(['bathroom', 'guest_toilet', 'store', 'dressing', 'laundry'])
++const HABITABLE = new Set(['majlis', 'living', 'family_living', 'dining', 'bedroom', 'master_bedroom', 'kitchen', 'prep_kitchen', 'maid_room', 'driver_room', 'office', 'hall'])
++const OUTSIDE_DOOR_KINDS = ['hall', 'guest_entrance', 'driver_room']
++const ENTRANCE_FALLBACK = ['living', 'family_living', 'dining', 'majlis', 'kitchen']
++const norm = (k: string | undefined) => (k ?? 'room').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
++
++const groupOf = (id: string) => (id.endsWith('@a') ? 'a' : id.endsWith('@b') ? 'b' : '')
++const len = (a: Pt, b: Pt) => Math.hypot(b[0] - a[0], b[1] - a[1])
++
++type Shared = { a: string; b: string; edgeA: number; edgeB: number; t: number; length: number }
++
++/** the walls two rooms share: same line, overlapping part of at least MIN_DOOR_WALL. t is the middle of the shared part along edge A (0 to 1). */
++export function sharedWalls(rooms: GRoom[], tol = 0.04): Shared[] {
++  const out: Shared[] = []
++  for (let i = 0; i < rooms.length; i++) {
++    for (let j = i + 1; j < rooms.length; j++) {
++      const A = rooms[i]!
++      const B = rooms[j]!
++      A.polygon.forEach((a0, ea) => {
++        const a1 = A.polygon[(ea + 1) % A.polygon.length]!
++        const L = len(a0, a1)
++        if (L < tol) return
++        const u: Pt = [(a1[0] - a0[0]) / L, (a1[1] - a0[1]) / L]
++        B.polygon.forEach((b0, eb) => {
++          const b1 = B.polygon[(eb + 1) % B.polygon.length]!
++          const dist = (p: Pt) => Math.abs((p[0] - a0[0]) * u[1] - (p[1] - a0[1]) * u[0])
++          if (dist(b0) > tol || dist(b1) > tol) return
++          const tb0 = (b0[0] - a0[0]) * u[0] + (b0[1] - a0[1]) * u[1]
++          const tb1 = (b1[0] - a0[0]) * u[0] + (b1[1] - a0[1]) * u[1]
++          const lo = Math.max(0, Math.min(tb0, tb1))
++          const hi = Math.min(L, Math.max(tb0, tb1))
++          if (hi - lo > tol) out.push({ a: A.id, b: B.id, edgeA: ea, edgeB: eb, t: (lo + hi) / 2 / L, length: hi - lo })
++        })
++      })
++    }
++  }
++  return out
++}
++
++/** the free (not shared) parts of one room edge, as [from, to] distances along it */
++function freeParts(rooms: GRoom[], room: GRoom, edge: number, tol = 0.04): [number, number][] {
++  const a0 = room.polygon[edge]!
++  const a1 = room.polygon[(edge + 1) % room.polygon.length]!
++  const L = len(a0, a1)
++  if (L < tol) return []
++  const u: Pt = [(a1[0] - a0[0]) / L, (a1[1] - a0[1]) / L]
++  const cut: [number, number][] = []
++  for (const o of rooms) {
++    if (o.id === room.id) continue
++    o.polygon.forEach((b0, k) => {
++      const b1 = o.polygon[(k + 1) % o.polygon.length]!
++      const dist = (p: Pt) => Math.abs((p[0] - a0[0]) * u[1] - (p[1] - a0[1]) * u[0])
++      if (dist(b0) > tol || dist(b1) > tol) return
++      const t0 = (b0[0] - a0[0]) * u[0] + (b0[1] - a0[1]) * u[1]
++      const t1 = (b1[0] - a0[0]) * u[0] + (b1[1] - a0[1]) * u[1]
++      const lo = Math.max(0, Math.min(t0, t1))
++      const hi = Math.min(L, Math.max(t0, t1))
++      if (hi - lo > tol) cut.push([lo, hi])
++    })
++  }
++  cut.sort((x, y) => x[0] - y[0])
++  const free: [number, number][] = []
++  let at = 0
++  for (const [lo, hi] of cut) {
++    if (lo - at > tol) free.push([at, lo])
++    at = Math.max(at, hi)
++  }
++  if (L - at > tol) free.push([at, L])
++  return free
++}
++
++const onLine = (p: Pt, s0: Pt, s1: Pt, tol: number) => {
++  const L = len(s0, s1)
++  return L > 0 && Math.abs((p[0] - s0[0]) * (s1[1] - s0[1]) - (p[1] - s0[1]) * (s1[0] - s0[0])) / L <= tol
++}
++
++export type AccessSite = { buildable: Pt[]; frontEdge: number }
++
++export function planOpenings(rooms: GRoom[], site: AccessSite): AccessResult {
++  const notes: string[] = []
++  const openings: PlacedOpening[] = []
++  const kindOf = new Map(rooms.map((r) => [r.id, norm(r.kind)]))
++  const byId = new Map(rooms.map((r) => [r.id, r]))
++  const shared = sharedWalls(rooms)
++  const fs0 = site.buildable[site.frontEdge]!
++  const fs1 = site.buildable[(site.frontEdge + 1) % site.buildable.length]!
++  let n = 0
++  const nextId = (p: string) => `${p}${++n}`
++
++  // outside doors: on the longest free part of an edge. The street side is preferred for the entrance rooms.
++  const outerSpot = (r: GRoom, front: boolean): { edge: number; at: number; length: number } | null => {
++    let best: { edge: number; at: number; length: number } | null = null
++    r.polygon.forEach((p0, e) => {
++      const p1 = r.polygon[(e + 1) % r.polygon.length]!
++      if (front && !(onLine(p0, fs0, fs1, 0.06) && onLine(p1, fs0, fs1, 0.06))) return
++      const L = len(p0, p1)
++      for (const [lo, hi] of freeParts(rooms, r, e)) {
++        if (hi - lo >= MIN_DOOR_WALL && (!best || hi - lo > best.length)) best = { edge: e, at: (lo + hi) / 2 / L, length: hi - lo }
++      }
++    })
++    return best
++  }
++
++  const entrances = new Set<string>()
++  const addOutside = (r: GRoom, spot: { edge: number; at: number }) => {
++    openings.push({ id: nextId('d'), type: 'door', room: r.id, edge: spot.edge, at: spot.at, width: OPENING_SIZES.doorOutside })
++    entrances.add(r.id)
++  }
++  const groups = [...new Set(rooms.map((r) => groupOf(r.id)))]
++  for (const g of groups) {
++    const mine = rooms.filter((r) => groupOf(r.id) === g)
++    let any = false
++    for (const kind of OUTSIDE_DOOR_KINDS) {
++      for (const r of mine.filter((x) => norm(x.kind) === kind)) {
++        const spot = outerSpot(r, kind !== 'driver_room') ?? (kind === 'driver_room' ? outerSpot(r, false) : null)
++        if (spot) {
++          addOutside(r, spot)
++          if (kind !== 'driver_room') any = true
++        }
++      }
++    }
++    if (!any) {
++      for (const kind of ENTRANCE_FALLBACK) {
++        const cand = mine.filter((x) => norm(x.kind) === kind).map((r) => ({ r, s: outerSpot(r, true) })).filter((c) => c.s)
++        const first = cand[0]
++        if (first?.s) {
++          addOutside(first.r, first.s)
++          any = true
++          break
++        }
++      }
++    }
++    if (!any && mine.length) notes.push(g ? `no room of villa ${g} touches the street side with a wall of ${MIN_DOOR_WALL} m or more` : `no room touches the street side with a wall of ${MIN_DOOR_WALL} m or more`)
++  }
++
++  // inside doors: grow the reachable set from the entrances, one connection at a time
++  const reach = new Set(entrances)
++  const door = (s: Shared, from: string, to: string) => {
++    const fromIsA = s.a === from
++    const room = fromIsA ? s.a : s.b
++    const edge = fromIsA ? s.edgeA : s.edgeB
++    const R = byId.get(room)!
++    const p0 = R.polygon[edge]!
++    const p1 = R.polygon[(edge + 1) % R.polygon.length]!
++    const L = len(p0, p1)
++    // t was measured on edge A; for edge B the same middle point is found by projecting
++    const pa = byId.get(s.a)!.polygon[s.edgeA]!
++    const pa1 = byId.get(s.a)!.polygon[(s.edgeA + 1) % byId.get(s.a)!.polygon.length]!
++    const mid: Pt = [pa[0] + (pa1[0] - pa[0]) * s.t, pa[1] + (pa1[1] - pa[1]) * s.t]
++    const at = fromIsA ? s.t : Math.min(1, Math.max(0, ((mid[0] - p0[0]) * (p1[0] - p0[0]) + (mid[1] - p0[1]) * (p1[1] - p0[1])) / (L * L)))
++    const small = SMALL.has(kindOf.get(from)!) || SMALL.has(kindOf.get(to)!)
++    openings.push({ id: nextId('d'), type: 'door', room, edge, at, width: small ? OPENING_SIZES.doorSmall : OPENING_SIZES.door, to })
++  }
++  const score = (from: string, to: string) => {
++    const kf = kindOf.get(from)!
++    const kt = kindOf.get(to)!
++    let s = PASSABLE.has(kf) ? 10 : 0
++    if (kf === 'hall' || kf === 'corridor') s += 5
++    if (kt === 'guest_toilet' && (kf === 'hall' || kf === 'majlis' || kf === 'guest_entrance')) s += 6
++    if (kt === 'bathroom' && (kf === 'bedroom' || kf === 'master_bedroom')) s += 6
++    if (kt === 'dressing' && kf === 'master_bedroom') s += 8
++    if (kt === 'maid_room' && (kf === 'kitchen' || kf === 'laundry')) s += 6
++    if (kt === 'dining' && kf === 'kitchen') s += 3
++    if (kt === 'majlis' && kf === 'guest_entrance') s += 8
++    return s
++  }
++  const allowed = (from: string, to: string) => {
++    const kf = kindOf.get(from)!
++    const kt = kindOf.get(to)!
++    if (groupOf(from) !== groupOf(to)) return false
++    if (kt === 'stairs') return PASSABLE.has(kf)
++    if (kf === 'stairs') return false
++    if (PASSABLE.has(kf)) return true
++    if (kf === 'bedroom' || kf === 'master_bedroom') return LEAF.has(kt) && kt !== 'maid_room' && kt !== 'driver_room'
++    return false
++  }
++  for (let guard = 0; guard < rooms.length + 2; guard++) {
++    let best: { s: Shared; from: string; to: string; score: number } | null = null
++    for (const s of shared) {
++      if (s.length < MIN_DOOR_WALL) continue
++      for (const [from, to] of [[s.a, s.b], [s.b, s.a]] as [string, string][]) {
++        if (!reach.has(from) || reach.has(to) || !allowed(from, to)) continue
++        const sc = score(from, to) * 100 + s.length
++        if (!best || sc > best.score) best = { s, from, to, score: sc }
++      }
++    }
++    if (!best) break
++    door(best.s, best.from, best.to)
++    reach.add(best.to)
++  }
++  const unreachable = rooms.filter((r) => !reach.has(r.id)).map((r) => ({ id: r.id, kind: norm(r.kind) }))
++
++  // windows: one on the longest outer wall of each habitable room, a small one for a bathroom
++  for (const r of rooms) {
++    const k = kindOf.get(r.id)!
++    if (!HABITABLE.has(k) && k !== 'bathroom' && k !== 'guest_toilet') continue
++    const small = k === 'bathroom' || k === 'guest_toilet'
++    const need = (small ? OPENING_SIZES.windowSmall : OPENING_SIZES.window) + 0.6
++    let best: { edge: number; at: number; length: number } | null = null
++    r.polygon.forEach((p0, e) => {
++      const p1 = r.polygon[(e + 1) % r.polygon.length]!
++      const L = len(p0, p1)
++      for (const [lo, hi] of freeParts(rooms, r, e)) {
++        if (hi - lo < need) continue
++        // keep clear of an outside door on the same wall
++        const door0 = openings.find((o) => o.type === 'door' && o.room === r.id && o.edge === e && !o.to)
++        const mid = (lo + hi) / 2
++        const doorAt = door0 ? door0.at * L : null
++        const at = doorAt !== null && Math.abs(doorAt - mid) < (door0!.width + OPENING_SIZES.window) / 2 + 0.2 ? (doorAt > mid ? (lo + doorAt - door0!.width / 2) / 2 : (hi + doorAt + door0!.width / 2) / 2) : mid
++        if (doorAt !== null && Math.abs(doorAt - at) < (door0!.width + OPENING_SIZES.window) / 2) continue
++        if (!best || hi - lo > best.length) best = { edge: e, at: at / L, length: hi - lo }
++      }
++    })
++    if (best) {
++      const b = best as { edge: number; at: number }
++      openings.push({ id: nextId('w'), type: 'window', room: r.id, edge: b.edge, at: b.at, width: small ? OPENING_SIZES.windowSmall : OPENING_SIZES.window })
++    }
++  }
++  return { openings, unreachable, entrances: [...entrances], notes }
++}
++
++/** The finding for the model: rooms with no way in, and what to change. null when every room can be reached. */
++export function accessReport(rooms: GRoom[], site: AccessSite): string | null {
++  const r = planOpenings(rooms, site)
++  if (r.unreachable.length === 0 && r.notes.length === 0) return null
++  const lines: string[] = []
++  if (r.unreachable.length) {
++    lines.push(`ACCESS: no door can be placed into: ${r.unreachable.map((u) => `${u.id} (${u.kind})`).join(', ')}.`)
++    lines.push(`A door needs a shared wall of at least ${MIN_DOOR_WALL} m with a room that is already connected to the entrance (hall, corridor, living, dining, kitchen, or the bedroom a bathroom or dressing room belongs to). Bedrooms are not walked through. Move those rooms next to a connecting room, or move a connecting room next to them, then call the same tool again.`)
++  }
++  for (const n of r.notes) lines.push(`ENTRANCE: ${n}. Put the hall, the guest entrance or the living room on the street side.`)
++  return lines.join('\n')
++}
+diff --git a/apps/editor/lib/design-activity.ts b/apps/editor/lib/design-activity.ts
+--- a/apps/editor/lib/design-activity.ts
++++ b/apps/editor/lib/design-activity.ts
+@@ -7,3 +7,3 @@ export type StepEvent =
+   | { kind: 'tool'; name: string; ok: boolean; note?: string }
+-  | { kind: 'code'; what: 'intake' | 'site' | 'geometry' | 'render' | 'takeover' | 'stop' | 'plan' | 'limits'; ok?: boolean; note?: string }
++  | { kind: 'code'; what: 'intake' | 'site' | 'geometry' | 'render' | 'takeover' | 'stop' | 'plan' | 'limits' | 'access' | 'openings'; ok?: boolean; note?: string }
+   | { kind: 'ask'; body: string }
+@@ -112,2 +112,8 @@ export function describeStep(e: StepEvent): Omit<ActivityLine, 'id'> {
+             : { ...base, ar: 'فحص نموذج المخطط بالكود: سليم', en: 'Plan model check by code: clean' }
++        case 'access':
++          return e.ok === false
++            ? { ...base, ar: 'فحص الوصول بالكود: فيه غرف بدون مدخل، النتايج راجعة للموديل', en: 'Access check by code: rooms with no way in, sent back to the model' }
++            : { ...base, ar: 'فحص الوصول بالكود: كل الغرف ليها مدخل', en: 'Access check by code: every room can be reached' }
++        case 'openings':
++          return { ...base, ar: 'الأبواب والشبابيك والسلم بالكود', en: 'Doors, windows and stairs by code' }
+         case 'limits':
+diff --git a/apps/editor/lib/design-loop-core.ts b/apps/editor/lib/design-loop-core.ts
+--- a/apps/editor/lib/design-loop-core.ts
++++ b/apps/editor/lib/design-loop-core.ts
+@@ -9,2 +9,3 @@ import { checkLimits, limitsFromEnv, type LimitWarning, type Limits } from './de
+ import type { GRoom, Pt } from './geometry-check'
++import { accessReport, planOpenings, type PlacedOpening } from './design-access'
+ import { modelFromRooms } from './plan-model'
+@@ -103,3 +104,3 @@ const KIND_AR: Record<string, string> = {
+   prep_kitchen: 'مطبخ تحضير',
+-  stairs: 'الدرج',
++  stairs: 'بيت الدرج',
+   bedroom: 'غرفة نوم',
+@@ -207,2 +208,5 @@ export type LoopOutcome =
+ 
++/** null = drawn; a string = the scene refused it; an object = drawn, with notes for the summary */
++export type DrawResult = string | null | { notes: string[] }
++
+ export type LoopOptions = {
+@@ -216,3 +220,5 @@ export type LoopOptions = {
+   /** draws the rooms; returns an error text when the scene refused them */
+-  draw: (rooms: GRoom[]) => string | null | Promise<string | null>
++  draw: (rooms: GRoom[], openings: PlacedOpening[]) => DrawResult | Promise<DrawResult>
++  /** off: no doors, windows or access check (the plan is drawn as in patch 64) */
++  openings?: boolean
+   onStep?: (e: StepEvent) => void
+@@ -227,3 +233,14 @@ export type LoopOptions = {
+ 
+-export function summaryText(st: State, ar: boolean, requests: number, names: string[], twin = false, warnings: LimitWarning[] = []): string {
++/** rooms that got no door, as a note for the summary (named after the drawn names) */
++function accessNotes(a: { unreachable: { id: string; kind: string }[]; notes: string[] }, rooms: GRoom[], ar: boolean): string[] {
++  if (a.unreachable.length === 0 && a.notes.length === 0) return []
++  const names = roomsToPlan(rooms).rooms
++  const label = (id: string) => names[rooms.findIndex((r) => r.id === id)]?.name ?? id
++  const out: string[] = []
++  if (a.unreachable.length) out.push(ar ? `تنبيه: الغرف دي ملهاش باب: ${a.unreachable.map((u) => label(u.id)).join('، ')}. عدّل التصميم أو أضف الباب يدويًا.` : `Warning: no door could be placed into: ${a.unreachable.map((u) => label(u.id)).join(', ')}. Adjust the design or add the door by hand.`)
++  if (a.notes.length) out.push(ar ? 'تنبيه: ما فيش غرفة بتلمس جهة الشارع بحائط يكفي لباب الدخول.' : 'Warning: no room touches the street side with a wall long enough for the entrance door.')
++  return out
++}
++
++export function summaryText(st: State, ar: boolean, requests: number, names: string[], twin = false, warnings: LimitWarning[] = [], notes: string[] = []): string {
+   const list = names.join(ar ? '، ' : ', ')
+@@ -239,4 +256,5 @@ export function summaryText(st: State, ar: boolean, requests: number, names: str
+   }
++  for (const n of notes) lines.push(n)
+   for (const w of warnings) lines.push((ar ? 'تنبيه: ' : 'Warning: ') + (ar ? w.ar : w.en))
+-  lines.push(ar ? 'للتراجع استخدم تراجع (Ctrl+Z).' : 'To undo, use Undo (Ctrl+Z).')
++  lines.push(ar ? 'للتراجع استخدم تراجع (Ctrl+Z)، وقد تحتاجه مرتين.' : 'To undo, use Undo (Ctrl+Z), maybe twice.')
+   return lines.join('\n')
+@@ -263,2 +281,6 @@ export async function runAgentLoop(o: LoopOptions): Promise<LoopOutcome> {
+   let drawn: GRoom[] | null = null
++  let placed: PlacedOpening[] = []
++  let access: { unreachable: { id: string; kind: string }[]; notes: string[] } = { unreachable: [], notes: [] }
++  let drawNotes: string[] = []
++  const withOpenings = o.openings !== false
+   const step = (e: StepEvent) => o.onStep?.(e)
+@@ -279,5 +301,12 @@ export async function runAgentLoop(o: LoopOptions): Promise<LoopOutcome> {
+       const all = split ? twinRooms(rooms, split.axis, split.mid) : rooms
+-      const err = await o.draw(all)
+-      if (err) drawError = err
+-      else drawn = all
++      const plan = withOpenings ? planOpenings(all, o.site) : { openings: [], unreachable: [], entrances: [], notes: [] }
++      const res = await o.draw(all, plan.openings)
++      if (typeof res === 'string') drawError = res
++      else {
++        drawn = all
++        placed = plan.openings
++        access = { unreachable: plan.unreachable, notes: plan.notes }
++        if (res && 'notes' in res) drawNotes = res.notes
++        if (withOpenings) o.onStep?.({ kind: 'code', what: 'openings', ok: true, note: `${plan.openings.filter((x) => x.type === 'door').length} doors, ${plan.openings.filter((x) => x.type === 'window').length} windows` })
++      }
+     },
+@@ -288,7 +317,8 @@ export async function runAgentLoop(o: LoopOptions): Promise<LoopOutcome> {
+     ...(o.dimsByCodeWhenClean ? { dimsByCodeWhenClean: true } : {}),
++    ...(withOpenings ? { accessCheck: (rs: GRoom[]) => accessReport(rs, fullSite) } : {}),
+   }
+-  return finish(o, ctx, model, twin, () => ({ fatal, lastFail, drawError, drawn }))
++  return finish(o, ctx, model, twin, () => ({ fatal, lastFail, drawError, drawn, placed, access, drawNotes }))
+ }
+ 
+-type Probe = () => { fatal: string | null; lastFail: { error: string; attempts?: { reason?: string }[] } | null; drawError: string | null; drawn: GRoom[] | null }
++type Probe = () => { placed: PlacedOpening[]; access: { unreachable: { id: string; kind: string }[]; notes: string[] }; drawNotes: string[]; fatal: string | null; lastFail: { error: string; attempts?: { reason?: string }[] } | null; drawError: string | null; drawn: GRoom[] | null }
+ 
+@@ -322,3 +352,3 @@ async function finish(o: LoopOptions, ctx: Ctx, model: ModelFn, twin: boolean, p
+   let warnings: LimitWarning[] = []
+-  const pm = modelFromRooms(p.drawn, twin)
++  const pm = modelFromRooms(p.drawn, twin, p.placed)
+   if ('error' in pm) {
+@@ -333,3 +363,3 @@ async function finish(o: LoopOptions, ctx: Ctx, model: ModelFn, twin: boolean, p
+   o.onStep?.({ kind: 'done', requests, ...(state.degraded.length ? { note: state.degraded.join('; ') } : {}) })
+-  return { ok: true, summary: summaryText(state, o.ar, requests, names, twin, warnings), warnings, rooms: names.length, requests, degraded: state.degraded, state }
++  return { ok: true, summary: summaryText(state, o.ar, requests, names, twin, warnings, [...p.drawNotes, ...accessNotes(p.access, p.drawn, o.ar)]), warnings, rooms: names.length, requests, degraded: state.degraded, state }
+ }
+diff --git a/apps/editor/lib/design-loop-scene.ts b/apps/editor/lib/design-loop-scene.ts
+--- a/apps/editor/lib/design-loop-scene.ts
++++ b/apps/editor/lib/design-loop-scene.ts
+@@ -1,5 +1,9 @@
+-// The scene side of the design loop (agent-dev-62): reads the plot, draws the verified rooms. Needs the editor store, so it
+-// is not run in node; the pure parts are in design-loop-core.ts.
+-import { applyPlan, designFront, plotBuildable, plotFit } from './apply-plan'
+-import { roomsToPlan, siteFromRect } from './design-loop-core'
++// The scene side of the design loop (agent-dev-62, doors and stairs added in 65): reads the plot, draws the verified rooms,
++// then puts the doors, windows and the stair into the walls the editor made. Needs the editor store, so it is not run in
++// node; the pure parts are in design-loop-core.ts and design-access.ts.
++// Switch the doors, windows and stair off with NEXT_PUBLIC_PLANIFY_OPENINGS=0 (the rooms are drawn as in patch 64).
++import { DEFAULT_LEVEL_HEIGHT, DoorNode, StairNode, StairSegmentNode, useScene, WindowNode } from '@pascal-app/core'
++import { applyPlan, designFront, plotBuildable, plotFit, previewFit } from './apply-plan'
++import type { PlacedOpening } from './design-access'
++import { type DrawResult, roomsToPlan, siteFromRect } from './design-loop-core'
+ import type { SiteInfo } from './design-tools'
+@@ -24,6 +28,111 @@ export function siteInfoFromScene(): { ok: true; site: SiteInfo } | { ok: false;
+ 
+-/** draws the rooms; returns an error text when the scene refused them */
+-export function drawRooms(rooms: GRoom[]): string | null {
+-  const res = applyPlan(roomsToPlan(rooms) as unknown as Parameters<typeof applyPlan>[0])
+-  return res.ok ? null : res.error
++export const openingsEnabled = (): boolean => process.env.NEXT_PUBLIC_PLANIFY_OPENINGS !== '0'
++
++type Nd = { id: string; type: string; parentId?: string | null; name?: string; level?: number; start?: [number, number]; end?: [number, number] }
++
++// ordinary defaults, not code numbers
++const DOOR_HEIGHT = 2.1
++const WINDOW_HEIGHT = 1.5
++const WINDOW_SILL = 0.9
++
++/** a door or window in the wall that carries the point; null when no wall is near it */
++function wallAt(walls: Nd[], p: [number, number]): { wall: Nd; u: number; len: number } | null {
++  let best: { wall: Nd; u: number; len: number; d: number } | null = null
++  for (const w of walls) {
++    if (!w.start || !w.end) continue
++    const dx = w.end[0] - w.start[0]
++    const dz = w.end[1] - w.start[1]
++    const len = Math.hypot(dx, dz)
++    if (len < 0.2) continue
++    const u = ((p[0] - w.start[0]) * dx + (p[1] - w.start[1]) * dz) / len
++    const d = Math.abs((p[0] - w.start[0]) * dz - (p[1] - w.start[1]) * dx) / len
++    if (u < 0 || u > len || d > 0.2) continue
++    if (!best || d < best.d) best = { wall: w, u, len, d }
++  }
++  return best ? { wall: best.wall, u: best.u, len: best.len } : null
++}
++
++/** Doors, windows and the stair, placed from the plan that was just applied. One undo step. Returns notes for the summary. */
++function addOpeningsAndStair(plan: ReturnType<typeof roomsToPlan>, rooms: GRoom[], openings: PlacedOpening[]): string[] {
++  const notes: string[] = []
++  const preview = previewFit(plan as never)
++  const finals = preview && preview.ok ? preview.plan.rooms : plan.rooms
++  const nodes = useScene.getState().nodes as unknown as Record<string, Nd>
++  const zone = Object.values(nodes).find((n) => n.type === 'zone' && n.name === plan.rooms[0]?.name)
++  const levelId = zone?.parentId ?? null
++  if (!levelId) return ['تعذر تحديد الدور لإضافة الأبواب. أضفها يدويًا.']
++  const walls = Object.values(nodes).filter((n) => n.type === 'wall' && n.parentId === levelId)
++  const create: { node: never; parentId: never }[] = []
++  let missed = 0
++  for (const o of openings) {
++    const idx = rooms.findIndex((r) => r.id === o.room)
++    const poly = finals[idx]?.polygon
++    if (!poly) continue
++    const a = poly[o.edge] as [number, number] | undefined
++    const b = poly[(o.edge + 1) % poly.length] as [number, number] | undefined
++    if (!a || !b) continue
++    const p: [number, number] = [a[0] + (b[0] - a[0]) * o.at, a[1] + (b[1] - a[1]) * o.at]
++    const hit = wallAt(walls, p)
++    if (!hit) {
++      missed++
++      continue
++    }
++    const u = Math.min(hit.len - o.width / 2 - 0.05, Math.max(o.width / 2 + 0.05, hit.u))
++    if (o.type === 'door') {
++      const node = DoorNode.parse({ parentId: hit.wall.id, wallId: hit.wall.id, position: [u, DOOR_HEIGHT / 2, 0], width: o.width, height: DOOR_HEIGHT })
++      create.push({ node: node as never, parentId: hit.wall.id as never })
++    } else {
++      const node = WindowNode.parse({ parentId: hit.wall.id, wallId: hit.wall.id, position: [u, WINDOW_SILL + WINDOW_HEIGHT / 2, 0], width: o.width, height: WINDOW_HEIGHT })
++      create.push({ node: node as never, parentId: hit.wall.id as never })
++    }
++  }
++  // the stair: a flight of steps inside the stair hall (its footprint), along the longer side
++  const si = rooms.findIndex((r) => r.kind === 'stairs')
++  const sp = si >= 0 ? finals[si]?.polygon : undefined
++  if (sp) {
++    const xs = sp.map((q) => q[0])
++    const zs = sp.map((q) => q[1])
++    const w = Math.max(...xs) - Math.min(...xs)
++    const d = Math.max(...zs) - Math.min(...zs)
++    const alongZ = d >= w
++    const width = Math.max(0.8, Math.min(alongZ ? w : d, 1.2))
++    const run = Math.max(1, (alongZ ? d : w) - 0.2)
++    const rise = DEFAULT_LEVEL_HEIGHT
++    const steps = Math.max(2, Math.min(Math.round(rise / 0.17), Math.floor(run / 0.25)))
++    const upper = Object.values(nodes).find((n) => n.type === 'level' && (n.level ?? 0) === 1)
++    const seg = StairSegmentNode.parse({ width, length: run, height: rise, stepCount: steps })
++    const stair = StairNode.parse({
++      parentId: levelId,
++      position: [(Math.min(...xs) + Math.max(...xs)) / 2, 0, (Math.min(...zs) + Math.max(...zs)) / 2],
++      rotation: alongZ ? 0 : Math.PI / 2,
++      width,
++      totalRise: rise,
++      stepCount: steps,
++      fromLevelId: levelId,
++      toLevelId: upper?.id ?? null,
++      children: [seg.id],
++    })
++    create.push({ node: stair as never, parentId: levelId as never })
++    create.push({ node: { ...seg, parentId: stair.id } as never, parentId: stair.id as never })
++    notes.push('السلم عبارة عن درج بخطوات داخل بيت الدرج. اتجاهه وعدد الخطوات حسب مساحة المكان، راجعهما.')
++  }
++  if (create.length) useScene.getState().applyNodeChanges({ create } as never)
++  if (missed) notes.push(`${missed} من الأبواب أو الشبابيك ما لقتش حائطًا مناسبًا. أضفها يدويًا.`)
++  return notes
++}
++
++/** draws the rooms; a string is an error from the scene, an object carries notes for the summary */
++export function drawRooms(rooms: GRoom[], openings: PlacedOpening[] = []): DrawResult {
++  const plan = roomsToPlan(rooms)
++  const res = applyPlan(plan as unknown as Parameters<typeof applyPlan>[0])
++  if (!res.ok) return res.error
++  if (!openingsEnabled()) return null
++  try {
++    const notes = addOpeningsAndStair(plan, rooms, openings)
++    return notes.length ? { notes } : null
++  } catch (cause) {
++    // The rooms stay drawn. Doors and the stair are reported, never thrown.
++    console.warn('[sanad] doors and stair failed:', cause)
++    return { notes: ['تم رسم الغرف لكن الأبواب والسلم ما اتضافوش. التفاصيل في الكونسول.'] }
++  }
+ }
+diff --git a/apps/editor/lib/design-loop.selftest.ts b/apps/editor/lib/design-loop.selftest.ts
+--- a/apps/editor/lib/design-loop.selftest.ts
++++ b/apps/editor/lib/design-loop.selftest.ts
+@@ -200,2 +200,22 @@ async function main() {
+ 
++  // ----- doors, windows, stair and access in the loop (agent-dev-65)
++  let accessCalls = 0
++  const evA: StepEvent[] = []
++  const stA = await runDesign(mk({ onStep: (e) => evA.push(e), accessCheck: () => (++accessCalls === 1 ? 'ACCESS: no door can be placed into: bed1 (bedroom).' : null) }), loopModel())
++  const accSteps = evA.filter((e) => e.kind === 'code' && (e as any).what === 'access')
++  check('access finding on the first coordinates goes back to the model, the second passes', stA.level === 'done' && accSteps.length === 2 && (accSteps[0] as any).ok === false && (accSteps[1] as any).ok === true && stA.calls === st.calls + 1, `calls=${stA.calls} vs ${st.calls}`)
++  check('the model saw the finding in its tool result', stA.messages.some((m) => m.role === 'tool' && /ACCESS: no door/.test(m.content)))
++  const stB = await runDesign(mk({ accessCheck: () => 'ACCESS: no door can be placed into: bed1 (bedroom).' }), loopModel())
++  check('an access problem the model never fixes ends by the old caps, code takes over', stB.calls <= DEFAULT_CAPS.maxCalls && stB.level === 'done' && stB.degraded.length > 0, `calls=${stB.calls} degraded=${stB.degraded.join('|')}`)
++  const noAcc = await runDesign(mk(), loopModel())
++  check('without accessCheck nothing changes (opt-in)', noAcc.calls === st.calls && !noAcc.accessRule)
++  const drawArgs: { n: number; doors: number }[] = []
++  const rd = await runAgentLoop({ answers, site, ar: true, loadSkill: SKILL, post: async () => ({ ok: true, text: '', model: 'm' }), draw: (r, o) => { drawArgs.push({ n: r.length, doors: o.filter((x) => x.type === 'door').length }); return { notes: ['ملحوظة اختبار'] } }, run: (ctx, model) => runDesign(ctx, loopModelViaPost(model)) })
++  check('loop: draw gets the openings, its notes reach the summary, the activity says doors by code', rd.ok && drawArgs.length === 1 && /ملحوظة اختبار/.test((rd as any).summary) && /مرتين/.test((rd as any).summary))
++  const drawOff: number[] = []
++  const ro = await runAgentLoop({ answers, site, ar: false, openings: false, loadSkill: SKILL, post: async () => ({ ok: true, text: '', model: 'm' }), draw: (_r, o) => { drawOff.push(o.length); return null }, run: (ctx, model) => runDesign(ctx, loopModelViaPost(model)) })
++  check('openings:false draws the rooms only, no access check', ro.ok && drawOff[0] === 0)
++  const stairName = roomsToPlan([{ id: 's', kind: 'stairs', polygon: [[0, 0], [2, 0], [2, 4], [0, 4]] }]).rooms[0]!.name
++  check('the stair room is named as a stair hall, not as a room of its own', stairName === 'بيت الدرج')
++
+   console.log(failed ? `${failed} FAILED` : 'ALL PASSED')
+diff --git a/apps/editor/lib/design-tools.ts b/apps/editor/lib/design-tools.ts
+--- a/apps/editor/lib/design-tools.ts
++++ b/apps/editor/lib/design-tools.ts
+@@ -64,2 +64,4 @@ export type Ctx = {
+   dimsByCodeWhenClean?: boolean
++  /** agent-dev-65: the access check (rooms nobody can walk into). Returns a finding text for the model, or null when all is well. Counts like a geometry finding. */
++  accessCheck?: (rooms: GRoom[]) => string | null
+ }
+@@ -85,2 +87,4 @@ export type State = {
+   auto?: boolean
++  /** the access check is on (agent-dev-65) */
++  accessRule?: boolean
+   /** the run was stopped before it finished (agent-dev-62) */
+@@ -322,2 +326,3 @@ export const systemFor = (st: State): string =>
+     st.brief ? `BRIEF: ${JSON.stringify(st.brief)}` : '',
++    st.accessRule ? 'Code places the doors. Every room must share a wall of at least 1.2 m with a hall, corridor, living, dining or kitchen that leads to the entrance (bathrooms and dressing rooms may open from their bedroom). Stairs are a flight of steps in a stair hall, put it next to the living room or hall.' : '',
+     st.auto ? 'Code already did the intake and read the plot, and it checks the geometry on every submit. Read the findings and fix them. Call get_site or check_geometry only for a dry run.' : '',
+@@ -573,2 +578,10 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+       const withKind = j.rooms.map((x) => ({ ...x, kind: st.rooms.find((d) => d.id === x.id)?.kind }))
++      if (!final && ctx.accessCheck) {
++        const access = ctx.accessCheck(withKind)
++        ctx.onStep?.({ kind: 'code', what: 'access', ok: !access, ...(access ? { note: access } : {}) })
++        if (access) {
++          const stuck = failRound(st, lv, cap)
++          return { ok: false, counted: true, error: `${access}${stuck ? '\nRound limit reached: code will take over.' : ''}` }
++        }
++      }
+       if (final) {
+@@ -658,2 +671,3 @@ export function enterWithBrief(st: State, ctx: Ctx, brief: Brief): void {
+   st.auto = true
++  if (ctx.accessCheck) st.accessRule = true
+   st.level = 'zones'
+diff --git a/apps/editor/lib/plan-model.ts b/apps/editor/lib/plan-model.ts
+--- a/apps/editor/lib/plan-model.ts
++++ b/apps/editor/lib/plan-model.ts
+@@ -76,3 +76,3 @@ export function floorArea(f: Floor): number {
+  */
+-export function modelFromRooms(rooms: GRoom[], twin = false): PlanModel | { error: ParsedModel } {
++export function modelFromRooms(rooms: GRoom[], twin = false, openings: { id: string; type: 'door' | 'window'; room: string; edge: number; at: number; width: number }[] = []): PlanModel | { error: ParsedModel } {
+   const isStair = (r: GRoom) => r.kind === 'stairs'
+@@ -86,2 +86,3 @@ export function modelFromRooms(rooms: GRoom[], twin = false): PlanModel | { erro
+         stairs: rooms.filter(isStair).map((r) => ({ id: r.id, kind: 'straight' as const, polygon: r.polygon, from: 0, to: 1 })),
++        openings: openings.filter((o) => !isStair(rooms.find((r) => r.id === o.room) ?? { id: '', polygon: [] })).map((o) => ({ id: o.id, type: o.type, room: o.room, edge: o.edge, at: Math.min(1, Math.max(0, o.at)), width: o.width })),
+       },

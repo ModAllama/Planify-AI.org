@@ -715,7 +715,7 @@ function FloorplanExtrusionControl({
             </span>
             <input
               aria-label="Extrusion height"
-              className="h-8 w-full rounded-md border border-border bg-background pr-7 pl-6 text-sm outline-none focus:border-cyan-400"
+              className="h-8 w-full rounded-md border border-border bg-background pe-7 ps-6 text-sm outline-none focus:border-cyan-400"
               id="measurement-extrusion-height"
               inputMode="decimal"
               onChange={(event) => {

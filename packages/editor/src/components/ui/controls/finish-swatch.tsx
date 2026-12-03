@@ -100,7 +100,7 @@ export function FinishSwatch({
               message: '{label}: {finish}',
               values: { label, finish: swatch.label },
             })}
-            className="flex min-w-0 items-center gap-2 rounded-full border border-border/50 py-0.5 pr-2.5 pl-1 text-xs transition-colors hover:bg-accent"
+            className="flex min-w-0 items-center gap-2 rounded-full border border-border/50 py-0.5 pe-2.5 ps-1 text-xs transition-colors hover:bg-accent"
             data-finish-swatch={label}
             type="button"
           >

@@ -152,7 +152,7 @@ export function MeasurementControl() {
           aria-label={i18n._({ id: 'editor.actionMenu.measurementControl.measureSelectedlabel', message: 'Measure: {selectedLabel}', values: { selectedLabel } })}
           aria-pressed={isControlActive}
           className={cn(
-            'rounded-r-none p-0 text-muted-foreground',
+            'rounded-e-none p-0 text-muted-foreground',
             isControlActive
               ? 'bg-cyan-500/20 text-cyan-700 hover:bg-cyan-500/20 dark:text-cyan-400 dark:hover:text-accent-foreground'
               : 'hover:bg-cyan-500/15 hover:text-cyan-700 dark:hover:text-cyan-400',
@@ -172,7 +172,7 @@ export function MeasurementControl() {
             aria-haspopup="menu"
             aria-label={i18n._({ id: 'editor.actionMenu.measurementControl.measurementOptions', message: 'Measurement options' })}
             className={cn(
-              'flex h-11 w-6 items-center justify-center rounded-r-lg text-muted-foreground transition-colors',
+              'flex h-11 w-6 items-center justify-center rounded-e-lg text-muted-foreground transition-colors',
               isOpen
                 ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-400'
                 : 'hover:bg-cyan-500/10 hover:text-cyan-700 dark:hover:text-cyan-400',
@@ -204,7 +204,7 @@ export function MeasurementControl() {
               <button
                 aria-checked={isSelected}
                 className={cn(
-                  'flex h-9 w-full items-center gap-2 rounded-md px-2.5 text-left text-sm transition-colors',
+                  'flex h-9 w-full items-center gap-2 rounded-md px-2.5 text-start text-sm transition-colors',
                   isSelected
                     ? 'bg-black/6 dark:bg-white/10 text-foreground'
                     : 'text-muted-foreground hover:bg-black/5 dark:hover:bg-white/8 hover:text-foreground',
@@ -220,7 +220,7 @@ export function MeasurementControl() {
               >
                 <OptionIcon aria-hidden="true" className="h-4 w-4" />
                 <span>{i18n._(option.label)}</span>
-                {isSelected ? <Check aria-hidden="true" className="ml-auto h-4 w-4" /> : null}
+                {isSelected ? <Check aria-hidden="true" className="ms-auto h-4 w-4" /> : null}
               </button>
             )
           })}
@@ -240,7 +240,7 @@ export function MeasurementControl() {
                   <button
                     aria-checked={isSelected}
                     className={cn(
-                      'flex h-9 w-full items-center gap-2 rounded-md px-2.5 text-left text-sm transition-colors',
+                      'flex h-9 w-full items-center gap-2 rounded-md px-2.5 text-start text-sm transition-colors',
                       isSelected
                         ? 'bg-black/6 dark:bg-white/10 text-foreground'
                         : 'text-muted-foreground hover:bg-black/5 dark:hover:bg-white/8 hover:text-foreground',
@@ -255,7 +255,7 @@ export function MeasurementControl() {
                   >
                     <OptionIcon aria-hidden="true" className="h-4 w-4" />
                     <span>{i18n._(option.label)}</span>
-                    {isSelected ? <Check aria-hidden="true" className="ml-auto h-4 w-4" /> : null}
+                    {isSelected ? <Check aria-hidden="true" className="ms-auto h-4 w-4" /> : null}
                   </button>
                 )
               })}

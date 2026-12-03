@@ -27,7 +27,7 @@ export async function downloadSnapshot(
   camera: SnapshotCameraData,
   download: (blob: Blob, filename: string) => string | Promise<string> = downloadImage,
 ) {
-  const name = projectName.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'Pascal'
+  const name = projectName.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'Planify'
   const extension = blob.type === 'image/png' ? 'png' : blob.type === 'image/jpeg' ? 'jpg' : 'webp'
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
   const url = await download(blob, `${name}-snapshot-${timestamp}.${extension}`)

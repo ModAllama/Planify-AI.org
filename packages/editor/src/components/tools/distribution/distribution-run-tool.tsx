@@ -1444,7 +1444,7 @@ export function DistributionRunCursor({
                     value={lengthInput ?? ''}
                   />,
                 )}
-                <span className="ml-2">
+                <span className="ms-2">
                   {i18n._({
                     id: 'editor.tools.distribution.distributionRunTool.tabDirection',
                     message: 'Tab: direction',

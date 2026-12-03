@@ -778,7 +778,7 @@ export function SnapshotCaptureOverlay({ projectId }: { projectId: string }) {
               </div>
             )}
             {fovValue !== null && (
-              <div className="flex items-center gap-2.5 rounded-full border border-white/10 bg-neutral-950/85 py-1.5 pr-1.5 pl-3 shadow-xl">
+              <div className="flex items-center gap-2.5 rounded-full border border-white/10 bg-neutral-950/85 py-1.5 pe-1.5 ps-3 shadow-xl">
                 <span className="font-mono text-[8.5px] text-white/50 uppercase tracking-[0.14em]">
                   Lens
                 </span>
@@ -793,7 +793,7 @@ export function SnapshotCaptureOverlay({ projectId }: { projectId: string }) {
                   step={1}
                   value={[fovValue]}
                 />
-                <span className="w-8 text-right font-semibold text-white text-xs tabular-nums">
+                <span className="w-8 text-end font-semibold text-white text-xs tabular-nums">
                   {fovValue}°
                 </span>
                 <button

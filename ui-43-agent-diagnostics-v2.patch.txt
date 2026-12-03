@@ -1,0 +1,176 @@
+diff --git a/apps/editor/app/api/agent/chat/route.ts b/apps/editor/app/api/agent/chat/route.ts
+--- a/apps/editor/app/api/agent/chat/route.ts
++++ b/apps/editor/app/api/agent/chat/route.ts
+@@ -4,3 +4,3 @@ import { acceptPlanReply, plansEnabled } from '@/lib/agent-plan'
+ import { chatToolsEnabled } from '@/lib/agent-chat'
+-import { chatWithFallback, readLlmConfig } from '@/lib/llm'
++import { chatWithFallback, describeLlm, readLlmConfig } from '@/lib/llm'
+ import { visionConfig, withImageNote, withImages } from '@/lib/vision'
+@@ -60,2 +60,11 @@ export async function POST(request: Request) {
+     const config = readLlmConfig()
++    // The dev-server log gets the real reason a request failed (provider, model, key source,
++    // per-attempt status). The key itself is never logged. The chat only shows a friendly message.
++    const logFailure = (error: string, attempts: unknown) => {
++      const s = describeLlm(config)
++      console.warn(
++        `[sanad] chat failed: ${error}. provider=${s.provider} model=${s.model ?? '-'} fallbacks=[${s.fallbackModels.join(', ')}] key=${s.keyPresent ? (s.keySource ?? 'set') : 'MISSING'} attempts=`,
++        attempts,
++      )
++    }
+     return reply(
+@@ -71,3 +80,7 @@ export async function POST(request: Request) {
+           })
+-        if (!images?.length) return ask(config, messages)
++        if (!images?.length) {
++          const res = await ask(config, messages)
++          if (!res.ok) logFailure(res.error, res.attempts)
++          return res
++        }
+         // With an image: a vision-capable model first, then the same question as text only.
+@@ -76,3 +89,5 @@ export async function POST(request: Request) {
+         console.warn('[sanad] image request failed, answering without the image:', seen.attempts)
+-        return ask(config, withImageNote(messages, images.length))
++        const res = await ask(config, withImageNote(messages, images.length))
++        if (!res.ok) logFailure(res.error, res.attempts)
++        return res
+       }),
+diff --git a/apps/editor/app/api/agent/design/route.ts b/apps/editor/app/api/agent/design/route.ts
+--- a/apps/editor/app/api/agent/design/route.ts
++++ b/apps/editor/app/api/agent/design/route.ts
+@@ -4,3 +4,3 @@ import { getAgentStore } from '@/lib/agent-store-server'
+ import type { StepLlm } from '@/lib/design-agent'
+-import { chatWithFallback, readLlmConfig } from '@/lib/llm'
++import { chatWithFallback, readAgentLlmConfig } from '@/lib/llm'
+ 
+@@ -15,2 +15,3 @@ const NO_STORE = { 'cache-control': 'no-store' }
+  * Models: LLM_AGENT_MODEL / LLM_AGENT_FALLBACK_MODELS if set, else the chat models (LLM_MODEL...).
++ * A provider preset (LLM_PROVIDER) always owns the models — see readAgentLlmConfig.
+  */
+@@ -33,14 +34,3 @@ export async function POST(request: Request) {
+     const store = await getAgentStore()
+-    const base = readLlmConfig()
+-    const agentModel = process.env.LLM_AGENT_MODEL?.trim()
+-    const config = agentModel
+-      ? {
+-          ...base,
+-          model: agentModel,
+-          fallbackModels: (process.env.LLM_AGENT_FALLBACK_MODELS ?? '')
+-            .split(',')
+-            .map((m) => m.trim())
+-            .filter((m, i, all) => m !== '' && m !== agentModel && all.indexOf(m) === i),
+-        }
+-      : base
++    const config = readAgentLlmConfig()
+     const llm: StepLlm = async (messages, accept, options) => {
+diff --git a/apps/editor/app/api/agent/status/route.ts b/apps/editor/app/api/agent/status/route.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/app/api/agent/status/route.ts
+@@ -0,0 +1,32 @@
++import { describeLlm, readAgentLlmConfig, readLlmConfig } from '@/lib/llm'
++
++export const dynamic = 'force-dynamic'
++export const runtime = 'nodejs'
++
++/**
++ * GET /api/agent/status — what the running server actually loaded for Sanad: endpoint host,
++ * models, whether a key arrived and from which variable, and which stale variables were ignored.
++ * The key itself is never shown. Open http://localhost:3002/api/agent/status after changing .env
++ * and restarting the dev server to confirm the new settings took effect.
++ */
++export function GET() {
++  const chat = describeLlm(readLlmConfig())
++  const design = describeLlm(readAgentLlmConfig())
++  const hints: string[] = []
++  if (!chat.keyPresent) hints.push('No API key loaded. Set LLM_API_KEY in the repo-root .env and restart the dev server.')
++  if (!chat.model) hints.push('No model set. Add LLM_MODEL (for example openrouter/free) or LLM_PROVIDER=openrouter.')
++  if (/^(127\.|localhost|\[::1\])/.test(chat.provider)) {
++    hints.push('The endpoint is a local address. Requests fail unless that local gateway is running.')
++  }
++  if (chat.ignored.length > 0) hints.push('Some variables were set but ignored; see "ignored".')
++  if (chat.ok && hints.length === 0) hints.push('Configuration looks good. If Sanad still fails, read the dev server log for the per-attempt reason.')
++  return Response.json(
++    {
++      chat,
++      design: { model: design.model, fallbackModels: design.fallbackModels, ignored: design.ignored },
++      tools: (process.env.PASCAL_AGENT_TOOLS ?? '').trim() === 'true',
++      hints,
++    },
++    { headers: { 'cache-control': 'no-store' } },
++  )
++}
+diff --git a/apps/editor/lib/llm.ts b/apps/editor/lib/llm.ts
+--- a/apps/editor/lib/llm.ts
++++ b/apps/editor/lib/llm.ts
+@@ -3,6 +3,8 @@
+ //
+-//   LLM_PROVIDER     optional preset: openrouter or groq (sets the base URL and a default model; the lines below override it)
+-//   LLM_BASE_URL     any OpenAI-compatible base URL (default: OpenRouter)
+-//   LLM_API_KEY      the key (falls back to OPENAI_API_KEY)
+-//   LLM_MODEL        model id; change this one line to swap models
++//   LLM_PROVIDER     optional preset: openrouter or groq. When set, the preset owns the endpoint:
++//                    LLM_BASE_URL and LLM_AGENT_MODEL / LLM_AGENT_FALLBACK_MODELS are ignored, so a
++//                    stale line from an older provider can no longer hijack the agent.
++//   LLM_BASE_URL     any OpenAI-compatible base URL (default: OpenRouter). Only read without a preset.
++//   LLM_API_KEY      the key (falls back to the preset's own key variable, then OPENAI_API_KEY)
++//   LLM_MODEL        model id; change this one line to swap models (default: the preset's model)
+ //   LLM_FALLBACK_MODELS  comma-separated model ids tried in order when the main one fails
+@@ -29,2 +31,4 @@ export type LlmConfig = {
+   embedModel: string | null
++  /** Variables that were set but not used, and why. Shown by /api/agent/status. */
++  ignored: string[]
+ }
+@@ -37,4 +41,14 @@ function clean(value: string | undefined): string | null {
+ export function readLlmConfig(env: Env = process.env): LlmConfig {
+-  const preset = LLM_PRESETS[(clean(env.LLM_PROVIDER) ?? '').toLowerCase()]
+-  const rawBase = clean(env.LLM_BASE_URL) ?? preset?.baseUrl ?? DEFAULT_LLM_BASE_URL
++  const providerName = (clean(env.LLM_PROVIDER) ?? '').toLowerCase()
++  const preset = LLM_PRESETS[providerName]
++  const ignored: string[] = []
++  // A provider preset owns the endpoint: an explicit LLM_BASE_URL left over from an older
++  // provider (a dead local gateway was the "Sanad unavailable" bug) is ignored on purpose.
++  let rawBase: string
++  if (preset) {
++    rawBase = preset.baseUrl
++    if (clean(env.LLM_BASE_URL)) ignored.push(`LLM_BASE_URL (LLM_PROVIDER=${providerName} sets the endpoint)`)
++  } else {
++    rawBase = clean(env.LLM_BASE_URL) ?? DEFAULT_LLM_BASE_URL
++  }
+   const model = clean(env.LLM_MODEL) ?? preset?.model ?? null
+@@ -65,2 +79,28 @@ export function readLlmConfig(env: Env = process.env): LlmConfig {
+     embedModel: clean(env.LLM_EMBED_MODEL),
++    ignored,
++  }
++}
++
++/**
++ * The design agent's models: LLM_AGENT_MODEL / LLM_AGENT_FALLBACK_MODELS when set, else the chat
++ * models. With a provider preset the agent variables are ignored — model ids from another
++ * provider would all fail against the preset's endpoint.
++ */
++export function readAgentLlmConfig(env: Env = process.env): LlmConfig {
++  const base = readLlmConfig(env)
++  const providerName = (clean(env.LLM_PROVIDER) ?? '').toLowerCase()
++  const agentModel = clean(env.LLM_AGENT_MODEL)
++  if (LLM_PRESETS[providerName] || !agentModel) {
++    if (LLM_PRESETS[providerName] && agentModel) {
++      return { ...base, ignored: [...base.ignored, `LLM_AGENT_MODEL (LLM_PROVIDER=${providerName} sets the models)`] }
++    }
++    return base
++  }
++  return {
++    ...base,
++    model: agentModel,
++    fallbackModels: (env.LLM_AGENT_FALLBACK_MODELS ?? '')
++      .split(',')
++      .map((m) => m.trim())
++      .filter((m, i, all) => m !== '' && m !== agentModel && all.indexOf(m) === i),
+   }
+@@ -79,2 +119,3 @@ export type LlmStatus = {
+   problems: string[]
++  ignored: string[]
+ }
+@@ -102,2 +143,3 @@ export function describeLlm(config: LlmConfig): LlmStatus {
+     problems,
++    ignored: config.ignored,
+   }

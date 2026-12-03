@@ -2,6 +2,7 @@ import Image from 'next/image'
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { AppHomeLink } from './app-home-link'
+import { LanguageSwitcher } from './language-switcher'
 
 /**
  * The dark chrome every page outside the editor shares, so the scenes list,
@@ -23,12 +24,12 @@ export function AppShell({ children, className }: { children: ReactNode; classNa
 export function PascalLogo({ className }: { className?: string }) {
   return (
     <Image
-      alt="Pascal"
-      className={cn('h-5 w-auto invert', className)}
-      height={20}
+      alt="Planify"
+      className={cn('h-8 w-auto', className)}
+      height={32}
       priority
       src="/pascal-logo-full.svg"
-      width={100}
+      width={113}
     />
   )
 }
@@ -37,7 +38,7 @@ export function PascalMark({ className }: { className?: string }) {
   return (
     <Image
       alt=""
-      className={cn('h-5 w-5 invert', className)}
+      className={cn('h-5 w-5', className)}
       height={20}
       src="/pascal-logo-shape.svg"
       width={20}
@@ -52,7 +53,10 @@ export function AppHeader({ children }: { children?: ReactNode }) {
         <AppHomeLink>
           <PascalLogo />
         </AppHomeLink>
-        <div className="flex items-center gap-2">{children}</div>
+        <div className="flex items-center gap-2">
+          <LanguageSwitcher />
+          {children}
+        </div>
       </div>
     </header>
   )

@@ -92,10 +92,18 @@ import { disposeSFXBus, initSFXBus } from '../../lib/sfx-bus'
 import { useUnitFocusRules } from '../../lib/units'
 import { cn } from '../../lib/utils'
 import { type CameraHintAction, useCameraHintFocus } from '../../store/use-camera-hint-focus'
+import { uiFlag } from '../../lib/ui-flags'
+import { useEditorTheme } from '../../lib/ui-theme'
 import useEditor from '../../store/use-editor'
 import useFloorplanMode from '../../store/use-floorplan-mode'
 import useSessionGroups from '../../store/use-session-groups'
-import { paneOfView, VIEW_2D, VIEW_3D, type ViewPaneIndex } from '../../store/view-layout'
+import {
+  paneOfView,
+  sceneLayout,
+  VIEW_2D,
+  VIEW_3D,
+  type ViewPaneIndex,
+} from '../../store/view-layout'
 import { FloorplanDimensionHitsGate } from '../editor-2d/renderers/floorplan-dimension-edit-overlay'
 import { PointAskLayer } from '../point-ask/point-ask-layer'
 import { CeilingSelectionAffordanceSystem } from '../systems/ceiling/ceiling-selection-affordance-system'
@@ -355,6 +363,11 @@ export interface EditorProps {
 
   // Command palette fallback when no commands match
   commandPaletteEmptyAction?: CommandPaletteEmptyAction
+}
+
+/** Tabs a host lists but Planify hides by default (see `lib/ui-flags`). */
+function isSidebarTabEnabled(tab: { id: string }): boolean {
+  return tab.id !== 'paint' || uiFlag('paintTab')
 }
 
 function EditorSceneCrashFallback() {
@@ -654,7 +667,7 @@ function ShortcutSequence({ keys }: { keys: ShortcutKey[] }) {
 function CameraControlHintItem({ hint }: { hint: CameraControlHint }) {
   const i18n = usePascalI18n()
   return (
-    <div className="flex min-w-0 flex-col items-center gap-1.5 px-4 text-center first:pl-0 last:pr-0">
+    <div className="flex min-w-0 flex-col items-center gap-1.5 px-4 text-center first:ps-0 last:pe-0">
       <span className="font-medium text-[10px] text-muted-foreground/60 tracking-[0.03em]">
         {i18n._(CAMERA_HINT_ACTION_LABELS[hint.action])}
       </span>
@@ -716,7 +729,7 @@ function ViewerCanvasControlsHint({
                 id: 'editor.dismissCameraControlsHint',
                 message: 'Dismiss camera controls hint',
               })}
-              className="flex h-5 shrink-0 items-center justify-center self-center border-border/18 border-l pl-3 text-muted-foreground/70 transition-colors hover:text-foreground"
+              className="flex h-5 shrink-0 items-center justify-center self-center border-border/18 border-s ps-3 text-muted-foreground/70 transition-colors hover:text-foreground"
               onClick={onDismiss}
               type="button"
             >
@@ -1540,9 +1553,12 @@ function PreviewStage({
   useViewerUiSounds()
   const stageMode = isFirstPersonMode || !hasFloorplan ? '3d' : mode
   const stageModes = hasFloorplan && !isFirstPersonMode ? undefined : (['3d'] as const)
+  const theme = useEditorTheme()
 
   return (
-    <div className="dark relative h-full w-full overflow-hidden bg-neutral-100 text-foreground">
+    <div
+      className={`${theme === 'dark' ? 'dark ' : ''}relative h-full w-full overflow-hidden bg-neutral-100 text-foreground`}
+    >
       {isFirstPersonMode && !isVersionPreviewMode ? (
         <PointAskLayer
           enrichedRegions={pointAsk?.enrichedRegions}
@@ -1559,7 +1575,7 @@ function PreviewStage({
         />
       )}
       {isFirstPersonMode && !isVersionPreviewMode ? (
-        <div className="pointer-events-none fixed top-6 right-6 z-40">
+        <div className="pointer-events-none fixed top-6 right-6 z-40 rtl:right-auto rtl:left-6">
           <HelperManager pointAsk={pointAsk} />
         </div>
       ) : null}
@@ -1591,7 +1607,7 @@ function EditorContent({
   sidebarTop,
   navbarSlot,
   sidebarTabs,
-  columnTabId,
+  columnTabId: columnTabIdProp,
   sideMenuFooter,
   pluginsMenuSection,
   viewerToolbarLeft,
@@ -1626,6 +1642,12 @@ function EditorContent({
   extraSidebarPanels,
   commandPaletteEmptyAction,
 }: EditorProps) {
+  // Planify: the host's "assistant" tab is the chat column and is open by default.
+  const columnTabId =
+    columnTabIdProp ??
+    (uiFlag('assistantFirst') && sidebarTabs?.some((t) => t.id === 'assistant')
+      ? 'assistant'
+      : undefined)
   const i18n = usePascalI18n()
   const isMobile = useIsMobile()
   // A top-docked menu sits at the top of the scene panes on desktop (layout v2).
@@ -1713,7 +1735,14 @@ function EditorContent({
   useCeilingEditSessionOwner()
 
   useEffect(() => {
-    void useEditor.persist.rehydrate()
+    // Planify opens on the 2D plan. Only a workspace with no saved layout gets
+    // this, so whatever the user picks later (3D, split) is kept by persistence.
+    void Promise.resolve(useEditor.persist.rehydrate()).then(() => {
+      const state = useEditor.getState()
+      if (state.workspaceMode === 'edit' && !state.viewLayouts.edit) {
+        state.setViewLayout(sceneLayout('2d'))
+      }
+    })
     void useSidebarStore.persist.rehydrate()
   }, [])
 
@@ -2002,7 +2031,7 @@ function EditorContent({
     // Registered host panels join the host's `sidebarTabs` as first-class tabs.
     // Explicit tabs keep precedence because they are already in the map first.
     const tabMap = new Map<string, SidebarTab & { component: React.ComponentType }>(
-      sidebarTabs?.map((t) => [t.id, t]) ?? [],
+      sidebarTabs?.filter(isSidebarTabEnabled).map((t) => [t.id, t]) ?? [],
     )
     for (const p of hostRailPanels) {
       if (!tabMap.has(p.id)) {
@@ -2039,7 +2068,7 @@ function EditorContent({
     }
 
     const tabBarTabs = [
-      ...(sidebarTabs?.map(
+      ...(sidebarTabs?.filter(isSidebarTabEnabled).map(
         ({ id, label, mobileDefaultSnap, mobileIcon, icon, noPanel, section }) => ({
           id,
           label,

@@ -88,12 +88,12 @@ export function RoomFloorHeightStepper({ zoneId }: { zoneId: string }) {
   }
   return (
     <div
-      className="pointer-events-auto flex items-center gap-1 rounded-lg border border-border bg-background/95 py-1 pr-1 pl-3 shadow-xl backdrop-blur-md"
+      className="pointer-events-auto flex items-center gap-1 rounded-lg border border-border bg-background/95 py-1 pe-1 ps-3 shadow-xl backdrop-blur-md"
       data-room-floor-height
       onPointerDown={(event) => event.stopPropagation()}
       onPointerUp={(event) => event.stopPropagation()}
     >
-      <span className="mr-1 text-muted-foreground text-xs">Floor height</span>
+      <span className="me-1 text-muted-foreground text-xs">Floor height</span>
       <ActionMenuButton
         disabled={down === null}
         disabledReason="The floor can't go lower here"

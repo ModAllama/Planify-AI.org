@@ -1,0 +1,1010 @@
+diff --git a/apps/editor/lib/design-agent.ts b/apps/editor/lib/design-agent.ts
+index 868629b..6263f7e 100644
+--- a/apps/editor/lib/design-agent.ts
++++ b/apps/editor/lib/design-agent.ts
+@@ -1,11 +1,13 @@
+ import fs from 'node:fs'
+ import path from 'node:path'
++import { auditText } from './design-audit'
+ import { formatLayout, listSkills, loadKnowledge, searchLayouts } from './design-knowledge'
+ import { statedBedrooms } from './design-brief'
+ import type { ChatMessage } from './llm'
+ import {
+   addKnowledge,
+-  ALLOWED,
++  allowedFor,
++  auditOf,
+   type Action,
+   actionSchema,
+   executeAction,
+@@ -31,17 +33,19 @@ const FALLBACK_SKILL = `## Always
+ - One tool call per reply. Reply with ONE JSON object only: {"why":"max 15 words","action":"<tool>","args":{...}}.
+ - Units are metres. x runs east, z runs south. Rooms are rectangles inside the allowed box.
+ - Use exact room names. If a tool rejects your action, fix that one thing.
+-- Read your sources (load_skill, search_reference_layouts) before set_program. Ask the user (ask_user) when something essential is missing or you are stuck.
++- Your sources (Saudi code note, spatial planning note, example layouts) are already loaded in NOTES: use them, no need to call load_skill. Ask the user (ask_user) when something essential is missing or you are stuck.
+ ## Stage brief
+ Call set_brief (assume 3 bedrooms and 3 bathrooms if not stated; floors 1 or 2), or ask_user for something essential.
+ ## Stage program
+ Call set_program with every room (include a hall type room), areas in m2, inside the budget.
+ ## Stage adjacency
+ Call set_adjacency: kitchen next to dining, entrance next to majlis, bedrooms next to bathrooms, majlis apart from bedrooms.
+-## Stage placement
++## Stage oneshot
++Think first: hall spine, public rooms on one side, bedrooms and baths on the other. Then call propose_layout ONCE with every room (x, z, w, d). Use the DESIGN SHEET sizes.
++## Stage placement rooms
+ Place the hall first as a strip, public rooms along one side, private rooms along the other. Prefer rel placement.
+ ## Stage review
+-Call check_plan, fix the listed problems, then finish.
++Read the AUDIT NOW list. Fix only those errors with move_room, resize_room, place_room, remove_room, then geometry_audit. When the audit has no hard errors, finish.
+ ## Two floors ground
+ Ground floor: public rooms and one room of type stair. Put the bedrooms upstairs.
+ ## Two floors upper
+@@ -77,6 +81,36 @@ export function skillSection(skill: string, heading: string): string {
+ }
+ 
+ const fmt = (v: number) => String(Number(v.toFixed(2)))
++const r05 = (v: number) => fmt(Math.round(v / 0.05) * 0.05)
++
++/**
++ * The numbers the model needs before it draws the whole floor: the box, the area budget, and for each
++ * room a few sizes that match its target. Code only measures here; where rooms go is the model's decision.
++ */
++export function designSheet(state: RunState): string {
++  const b = boxOf(state)
++  const prog = state.program ?? []
++  const boxArea = (b.x1 - b.x0) * (b.z1 - b.z0)
++  const total = prog.reduce((s2, r) => s2 + r.target, 0)
++  const lines = [
++    `DESIGN SHEET (numbers computed by the code; the layout is yours):`,
++    `Box: x ${fmt(b.x0)}..${fmt(b.x1)}, z ${fmt(b.z0)}..${fmt(b.z1)} (${fmt(b.x1 - b.x0)} x ${fmt(b.z1 - b.z0)} m = ${fmt(boxArea)} m2). Program total ${fmt(total)} m2 = ${Math.round((total / boxArea) * 100)}% of the box.`,
++    'Rooms: name | type | target m2 | sizes w x d that match the target (1:1, 1:1.5, 1:2)',
++  ]
++  for (const r of prog) {
++    const sq = Math.sqrt(r.target)
++    const a = Math.sqrt(r.target * 1.5)
++    const c = Math.sqrt(r.target * 2)
++    lines.push(`- ${r.name} | ${r.kind} | ${fmt(r.target)} | ${r05(sq)}x${r05(sq)}, ${r05(a)}x${r05(r.target / a)}, ${r05(c)}x${r05(r.target / c)}`)
++  }
++  if (state.pairs?.length) lines.push(`Neighbour rules: ${state.pairs.map((p) => `${p.a} ${p.rule} ${p.b}`).join('; ')}`)
++  if (state.floor === 1) {
++    const g = groundStair(state)
++    if (g) lines.push(`The stair "${g.room.name}" must be exactly x=${fmt(g.at.x)} z=${fmt(g.at.z)} w=${fmt(g.at.w)} d=${fmt(g.at.d)}.`)
++  }
++  lines.push('Drawing rules: rooms are rectangles x,z = top-left corner. Rooms that must touch share an edge with identical coordinates (x+w of one = x of the next). Everything inside the box, no overlaps, every room touches the hall or a public room, total area of your rects about the program total.')
++  return lines.join('\n')
++}
+ 
+ export function compactState(state: RunState): string {
+   const bx = boxOf(state)
+@@ -113,9 +147,22 @@ export function compactState(state: RunState): string {
+   } else if (state.lastCheck) {
+     lines.push('LAST CHECK is out of date: the plan changed since. Run check_plan again.')
+   }
++  const stNow = stageOf(state)
++  if (stNow === 'placement' && state.mode !== 'rooms' && Object.keys(state.placed).length === 0) {
++    lines.push(designSheet(state))
++  } else if ((stNow === 'review' || stNow === 'placement') && Object.keys(state.placed).length > 0) {
++    lines.push(`AUDIT NOW (live): ${auditText(auditOf(state), 6)}`)
++  }
++  if (state.oneShotFails) lines.push(`Your one-shot layout was refused ${state.oneShotFails} time(s).${state.mode === 'rooms' ? ' Now place room by room.' : ''}`)
+   if (state.knowledge?.length) {
+-    lines.push('NOTES YOU LOADED (read-only knowledge):')
+-    for (const k of state.knowledge) lines.push(`## ${k.title}\n${k.text}`)
++    // Short prompts (free models have small token limits): full notes while planning, only the example layout while placing, titles after.
++    const st = stageOf(state)
++    const shown = st === 'review' ? [] : st === 'placement' ? state.knowledge.filter((k) => k.title === 'reference layouts') : state.knowledge
++    if (shown.length) {
++      lines.push('NOTES (already loaded for you, read-only knowledge):')
++      for (const k of shown) lines.push(`## ${k.title}\n${st === 'placement' ? clip(k.text, 900) : k.text}`)
++    }
++    if (shown.length < state.knowledge.length) lines.push(`Notes you already read: ${state.knowledge.map((k) => k.title).join(', ')}.`)
+   }
+   const left = unplaced(state)
+   if (state.program) lines.push(`Repair rounds used: ${state.repairRounds} of 2.`)
+@@ -135,19 +182,25 @@ export function compactState(state: RunState): string {
+   return lines.join('\n')
+ }
+ 
++/** Several tool calls per reply are offered in placement and review, until one batch reply was malformed. */
++export const batchOk = (state: RunState): boolean => !state.single && (stageOf(state) === 'review' || (stageOf(state) === 'placement' && !allowedFor(state).includes('propose_layout')))
++
+ export function buildMessages(state: RunState, skill: string): ChatMessage[] {
+   const stage = stageOf(state)
+-  const tools = ALLOWED[stage].map((a) => `- ${a}: args ${TOOL_HELP[a]}`).join('\n')
++  const allowedNow = allowedFor(state)
++  const tools = allowedNow.map((a) => `- ${a}: args ${TOOL_HELP[a]}`).join('\n')
+   const system = [
+     'You are the design agent inside Pascal, a floor plan editor, designing a one-floor villa step by step. Follow the method below.',
+     skillSection(skill, 'Always'),
+     `CURRENT STAGE: ${stage}`,
+-    skillSection(skill, `Stage ${stage}`),
++    skillSection(skill, stage === 'placement' && allowedNow.includes('propose_layout') ? 'Stage oneshot' : stage === 'placement' ? 'Stage placement rooms' : `Stage ${stage}`),
+     state.floors === 2 ? skillSection(skill, state.floor === 1 ? 'Two floors upper' : 'Two floors ground') : '',
+     'TOOLS YOU MAY CALL NOW:',
+     tools,
+-    ALLOWED[stage].includes('load_skill') ? `NOTES AVAILABLE (load_skill name): ${listSkills().join(', ')}` : '',
+-    'Reply with exactly one JSON object and nothing else: {"why":"max 15 words","action":"<tool name>","args":{...}}',
++    allowedNow.includes('load_skill') ? `NOTES AVAILABLE (load_skill name): ${listSkills().join(', ')}` : '',
++    batchOk(state)
++      ? `Reply with exactly one JSON object and nothing else. To save calls, send up to ${MAX_BATCH} tool calls in order: {"why":"max 15 words","actions":[{"action":"<tool>","args":{...}},{"action":"<tool>","args":{...}}]}. Execution stops at the first rejected call, so put calls that depend on earlier ones after them. A single call {"why":"...","action":"<tool>","args":{...}} is also fine.`
++      : 'Reply with exactly one JSON object and nothing else: {"why":"max 15 words","action":"<tool name>","args":{...}}',
+     state.ar ? 'Write room names and notes in Arabic.' : 'Write room names and notes in the language of the user request.',
+   ]
+     .filter((s) => s !== '')
+@@ -239,51 +292,73 @@ export type StepLlm = (
+ ) => Promise<{ ok: true; reply: string; model: string } | { ok: false; error: string }>
+ 
+ export const NO_MODEL_LIMIT = 5
++export const MAX_BATCH = 5
+ const clip = (s: string, n = 320) => (s.length > n ? `${s.slice(0, n)}...` : s)
+ 
+-/** Runs one step: one short model call, then the tool it chose. Never throws. */
+-export async function runStep(state: RunState, llm: StepLlm): Promise<{ state: RunState; entry: LogEntry | null; model: string | null }> {
+-  if (state.status !== 'running') return { state, entry: null, model: null }
+-  const n = state.log.length + 1
+-  const stage = stageOf(state)
+-  if (n > maxSteps(state)) {
+-    return { state: { ...state, status: 'failed', failure: `Step limit (${maxSteps(state)}) reached` }, entry: null, model: null }
++/** The notes the agent needs for the program, put into its state without any model call. */
++export function ensureSources(state: RunState): RunState {
++  let s = state
++  const have = new Set((s.knowledge ?? []).map((k) => k.title))
++  for (const name of ['saudi_building_code', 'spatial_planning']) {
++    if (!have.has(name)) s = addKnowledge(s, name, clip(loadKnowledge(name).text, 1800))
+   }
+-  const skill = loadSkill().text
+-  const res = await llm(buildMessages(state, skill), (reply) => {
+-    const p = parseAction(reply)
+-    return p.ok ? { ok: true } : { ok: false, detail: p.error }
+-  }, { rotate: state.rotate ?? 0 })
+-  const add = (entry: LogEntry, patch: Partial<RunState>): RunState => ({
+-    ...state,
+-    ...patch,
+-    log: [...state.log, entry],
+-  })
+-  if (!res.ok) {
+-    const entry: LogEntry = { n, stage, action: '-', why: '', ok: false, result: `No model answered: ${clip(res.error, 300)}` }
+-    const stuck = state.stuck + 1
+-    const rotate = (state.rotate ?? 0) + 1
+-    return {
+-      state: add(entry, stuck >= NO_MODEL_LIMIT ? { stuck, rotate, status: 'failed', failure: `No model answered ${NO_MODEL_LIMIT} times in a row. Your progress is saved: press Continue.` } : { stuck, rotate }),
+-      entry,
+-      model: null,
+-    }
++  if (!have.has('reference layouts')) {
++    const found = searchLayouts({
++      bedrooms: s.brief?.bedrooms,
++      lotWidth: s.lot.width,
++      lotDepth: s.lot.depth,
++      features: s.brief?.features,
++    })
++    s = addKnowledge(s, 'reference layouts', found.length ? found.map((l) => clip(formatLayout(l), 1400)).join('\n---\n') : 'No reference layouts are stored yet. Design it yourself with the method.')
+   }
+-  const parsed = parseAction(res.reply)
+-  if (!parsed.ok) {
+-    const entry: LogEntry = { n, stage, action: '-', why: '', ok: false, result: `Bad reply: ${parsed.error}` }
+-    const stuck = state.stuck + 1
+-    return { state: add(entry, stuck >= 5 ? { stuck, status: 'failed', failure: 'Too many unreadable replies in a row' } : { stuck }), entry, model: res.model }
++  return s
++}
++
++/** How long the providers say the quota takes to reset, in minutes (0 when the error does not say). */
++export function resetMinutes(error: string): number {
++  const m = error.match(/reset[^0-9]{0,12}(\d+(?:\.\d+)?)\s*(h|hr|hours?|m|min|minutes?|s|sec)\b/i)
++  if (!m) return 0
++  const v = Number(m[1])
++  const u = m[2]!.toLowerCase()
++  return u.startsWith('h') ? v * 60 : u.startsWith('s') ? v / 60 : v
++}
++
++export type ParsedReply = { ok: true; items: { action: Action; why: string }[]; batch: boolean } | { ok: false; error: string; batch: boolean }
++
++/** Reads a reply as one tool call, or as {"actions":[...]} (max 5) for several in order. */
++export function parseReply(reply: string): ParsedReply {
++  const start = reply.indexOf('{')
++  const end = reply.lastIndexOf('}')
++  const raw = start >= 0 && end > start ? loose(reply.slice(start, end + 1)) : undefined
++  const list = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>).actions : undefined
++  if (!Array.isArray(list)) {
++    const one = parseAction(reply)
++    return one.ok ? { ok: true, items: [{ action: one.action, why: one.why }], batch: false } : { ok: false, error: one.error, batch: false }
++  }
++  if (list.length === 0 || list.length > MAX_BATCH) return { ok: false, error: `"actions" needs 1..${MAX_BATCH} items`, batch: true }
++  const items: { action: Action; why: string }[] = []
++  const outer = typeof (raw as Record<string, unknown>).why === 'string' ? ((raw as Record<string, unknown>).why as string).slice(0, 120) : ''
++  for (const [i, el] of list.entries()) {
++    const one = parseAction(JSON.stringify(el))
++    if (!one.ok) return { ok: false, error: `actions[${i}]: ${one.error}`, batch: true }
++    items.push({ action: one.action, why: one.why || outer })
+   }
+-  const a = parsed.action
++  return { ok: true, items, batch: true }
++}
++
++type Applied = { state: RunState; entry: LogEntry }
++
++/** Runs ONE chosen tool on the state: the knowledge tools here, everything else through the preflight and executeAction. */
++function applyOne(state: RunState, a: Action, why: string): Applied {
++  const n = state.log.length + 1
++  const stage = stageOf(state)
+   if (a.action === 'load_skill' || a.action === 'search_reference_layouts') {
+-    const stage0 = stageOf(state)
+     let ok = true
+     let result = ''
+     let next = state
+-    if (!ALLOWED[stage0].includes(a.action)) {
++    if (!allowedFor(state).includes(a.action)) {
+       ok = false
+-      result = `"${a.action}" is not available now (stage ${stage0}). Use one of: ${ALLOWED[stage0].join(', ')}`
++      result = `"${a.action}" is not available now (stage ${stage}). Use one of: ${allowedFor(state).join(', ')}`
+     } else if (knowledgeCalls(state) >= MAX_KNOWLEDGE_CALLS) {
+       ok = false
+       result = `Knowledge call limit (${MAX_KNOWLEDGE_CALLS}) reached. Continue with the design tools.`
+@@ -293,8 +368,7 @@ export async function runStep(state: RunState, llm: StepLlm): Promise<{ state: R
+         ok = false
+         result = `No note named "${a.args.name}". Available: ${names.join(', ')}`
+       } else {
+-        const k = loadKnowledge(a.args.name)
+-        next = addKnowledge(state, a.args.name, clip(k.text, 1800))
++        next = addKnowledge(state, a.args.name, clip(loadKnowledge(a.args.name).text, 1800))
+         result = `Loaded ${a.args.name}. It is now in your notes.`
+       }
+     } else {
+@@ -312,22 +386,16 @@ export async function runStep(state: RunState, llm: StepLlm): Promise<{ state: R
+         result = `Found ${found.length} example layout(s): ${found.map((l) => l.id).join(', ')}. They are in your notes. They are examples, not approved designs: adapt them to this lot.`
+       }
+     }
+-    const entry: LogEntry = { n, stage, action: a.action, why: parsed.why, ok, result: clip(result) }
++    const entry: LogEntry = { n, stage, action: a.action, why, ok, result: clip(result) }
+     const stuck = ok ? 0 : state.stuck + 1
+     return {
+-      state: {
+-        ...next,
+-        stuck,
+-        log: [...state.log, entry],
+-        ...(stuck >= 5 ? { status: 'failed' as const, failure: 'Too many rejected steps in a row' } : {}),
+-      },
++      state: { ...next, stuck, log: [...state.log, entry], ...(stuck >= 5 ? { status: 'failed' as const, failure: 'Too many rejected steps in a row' } : {}) },
+       entry,
+-      model: res.model,
+     }
+   }
+-  const blocked = preflight(state, parsed.action)
+-  const outcome = blocked ? { state, ok: false, result: blocked } : executeAction(state, parsed.action)
+-  const entry: LogEntry = { n, stage, action: parsed.action.action, why: parsed.why, ok: outcome.ok, result: clip(outcome.result, 420), sig: sigOf(parsed.action) }
++  const blocked = preflight(state, a)
++  const outcome = blocked ? { state, ok: false, result: blocked } : executeAction(state, a)
++  const entry: LogEntry = { n, stage, action: a.action, why, ok: outcome.ok, result: clip(outcome.result, 420), sig: sigOf(a) }
+   const stuck = outcome.ok ? 0 : state.stuck + 1
+   const failed = stuck >= 7 && (state.asks ?? 0) >= MAX_ASKS
+   // Stuck for good: ask the user what to change instead of giving up (the answer resumes the same run).
+@@ -347,6 +415,60 @@ export async function runStep(state: RunState, llm: StepLlm): Promise<{ state: R
+       ...(failed ? { status: 'failed' as const, failure: 'Too many rejected steps in a row. Your progress is saved: press Continue.' } : {}),
+     },
+     entry,
+-    model: res.model,
+   }
+ }
++
++/** Runs one model call and the tool(s) it chose (one, or up to 5 in order in placement and review). Never throws. */
++export async function runStep(input: RunState, llm: StepLlm): Promise<{ state: RunState; entry: LogEntry | null; model: string | null }> {
++  if (input.status !== 'running') return { state: input, entry: null, model: null }
++  // Sources are preloaded once the brief is set: no model calls spent on reading notes.
++  const state = stageOf(input) === 'brief' ? input : ensureSources(input)
++  const n = state.log.length + 1
++  const stage = stageOf(state)
++  if (n > maxSteps(state)) {
++    return { state: { ...state, status: 'failed', failure: `Step limit (${maxSteps(state)}) reached` }, entry: null, model: null }
++  }
++  const skill = loadSkill().text
++  const res = await llm(buildMessages(state, skill), (reply) => {
++    const p = parseReply(reply)
++    return p.ok ? { ok: true } : { ok: false, detail: p.error }
++  }, { rotate: state.rotate ?? 0 })
++  const add = (entry: LogEntry, patch: Partial<RunState>): RunState => ({
++    ...state,
++    ...patch,
++    log: [...state.log, entry],
++  })
++  if (!res.ok) {
++    const wait = resetMinutes(res.error)
++    const entry: LogEntry = { n, stage, action: '-', why: '', ok: false, result: `No model answered: ${clip(res.error, 300)}` }
++    const stuck = state.stuck + 1
++    const rotate = (state.rotate ?? 0) + 1
++    // Every model is rate limited for a long time: stop now instead of retrying. The run is saved.
++    if (wait >= 5) {
++      const when = wait >= 90 ? `${Math.round(wait / 6) / 10} hours` : `${Math.round(wait)} minutes`
++      return { state: add(entry, { stuck, rotate, status: 'failed', failure: `All free models are rate limited. The quota resets in about ${when}. Your progress is saved: press Continue then.` }), entry, model: null }
++    }
++    return {
++      state: add(entry, stuck >= NO_MODEL_LIMIT ? { stuck, rotate, status: 'failed', failure: `No model answered ${NO_MODEL_LIMIT} times in a row. Your progress is saved: press Continue.` } : { stuck, rotate }),
++      entry,
++      model: null,
++    }
++  }
++  const parsed = parseReply(res.reply)
++  if (!parsed.ok) {
++    const entry: LogEntry = { n, stage, action: '-', why: '', ok: false, result: `Bad reply: ${parsed.error}` }
++    const stuck = state.stuck + 1
++    // A malformed batch: from now on one action per reply.
++    return { state: add(entry, { stuck, ...(parsed.batch ? { single: true } : {}), ...(stuck >= 5 ? { status: 'failed' as const, failure: 'Too many unreadable replies in a row' } : {}) }), entry, model: res.model }
++  }
++  let cur = state
++  let last: LogEntry | null = null
++  for (const [i, item] of parsed.items.entries()) {
++    const done = applyOne(cur, item.action, item.why)
++    cur = done.state
++    last = done.entry
++    const t = item.action.action
++    if (!done.entry.ok || cur.status !== 'running' || t === 'check_plan' || t === 'geometry_audit' || t === 'propose_layout' || t === 'finish' || t === 'ask_user' || i === parsed.items.length - 1) break
++  }
++  return { state: cur, entry: last, model: res.model }
++}
+diff --git a/apps/editor/lib/design-audit.ts b/apps/editor/lib/design-audit.ts
+new file mode 100644
+index 0000000..f94b4b0
+--- /dev/null
++++ b/apps/editor/lib/design-audit.ts
+@@ -0,0 +1,165 @@
++import { MAX_ROOM_AREA, MIN_ROOM_AREA } from './agent-plan'
++import { MIN_SHARED, sharedWall } from './design-rules'
++
++// geometry_audit: a rule engine that checks the MATH of a floor plan. It never places or moves a
++// room. It only measures what the model drew and reports specific errors with numbers, so the model
++// can repair exactly those. Pure module: no server imports.
++
++export type AuditRect = { x: number; z: number; w: number; d: number }
++export type AuditInput = {
++  program: { name: string; kind: string; target: number }[]
++  placed: Record<string, AuditRect>
++  pairs: { a: string; b: string; rule: 'adjacent' | 'apart' }[] | null
++  box: { x0: number; z0: number; x1: number; z1: number }
++  lotArea: number
++  maxCoverage: number
++  /** The ground floor stair when this is the upper floor: it must sit in exactly the same place. */
++  stair?: { name: string; at: AuditRect } | null
++}
++export type AuditIssue = {
++  code: 'missing' | 'min_side' | 'area_range' | 'out_of_bounds' | 'overlap' | 'stair_moved' | 'adjacency' | 'apart' | 'area_target' | 'no_access' | 'coverage'
++  /** hard: the plan is mathematically wrong or invalid. soft: legal, but breaks the design brief. */
++  severity: 'hard' | 'soft'
++  rooms: string[]
++  message: string
++  fix: string
++}
++export type AuditResult = { issues: AuditIssue[]; hard: number; soft: number }
++
++const MIN_SIDE = 1.2
++const MAX_SIDE = 16
++const EPS = 0.01
++const f = (v: number) => String(Number(v.toFixed(2)))
++const poly = (p: AuditRect) => [
++  [p.x, p.z],
++  [p.x + p.w, p.z],
++  [p.x + p.w, p.z + p.d],
++  [p.x, p.z + p.d],
++]
++const touches = (a: AuditRect, b: AuditRect) => sharedWall(poly(a), poly(b)) >= MIN_SHARED
++const overlapBox = (a: AuditRect, b: AuditRect) => {
++  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)
++  const d = Math.min(a.z + a.d, b.z + b.d) - Math.max(a.z, b.z)
++  return w > EPS && d > EPS ? { w, d } : null
++}
++/** Gap between two rectangles along the axis where they almost touch (0 when they overlap on both axes). */
++const gap = (a: AuditRect, b: AuditRect) => {
++  const gx = Math.max(a.x - (b.x + b.w), b.x - (a.x + a.w), 0)
++  const gz = Math.max(a.z - (b.z + b.d), b.z - (a.z + a.d), 0)
++  return Math.max(gx, gz)
++}
++
++/** Rooms people walk through. Bedrooms, baths, stores and laundry are dead ends. */
++const TRANSIT = new Set(['hall', 'entrance', 'living', 'majlis', 'dining', 'kitchen', 'stair'])
++
++export function auditPlan(input: AuditInput): AuditResult {
++  const issues: AuditIssue[] = []
++  const add = (i: AuditIssue) => issues.push(i)
++  const { box } = input
++  const byName = new Map(input.program.map((r) => [r.name, r]))
++  const names = input.program.map((r) => r.name)
++
++  for (const r of input.program) {
++    if (!input.placed[r.name]) add({ code: 'missing', severity: 'hard', rooms: [r.name], message: `${r.name} is not placed`, fix: `place ${r.name} (about ${f(r.target)} m2)` })
++  }
++  for (const n of names) {
++    const p = input.placed[n]
++    if (!p) continue
++    if (p.w < MIN_SIDE - EPS || p.d < MIN_SIDE - EPS || p.w > MAX_SIDE + EPS || p.d > MAX_SIDE + EPS) {
++      add({ code: 'min_side', severity: 'hard', rooms: [n], message: `${n} is ${f(p.w)} x ${f(p.d)} m, a side is outside ${MIN_SIDE}..${MAX_SIDE} m`, fix: `resize ${n} so both sides are between ${MIN_SIDE} and ${MAX_SIDE} m` })
++    }
++    const area = p.w * p.d
++    if (area < MIN_ROOM_AREA - EPS || area > MAX_ROOM_AREA + EPS) {
++      add({ code: 'area_range', severity: 'hard', rooms: [n], message: `${n} area is ${f(area)} m2 (allowed ${MIN_ROOM_AREA}..${MAX_ROOM_AREA})`, fix: `resize ${n} to at least ${MIN_ROOM_AREA} m2, for example 2 x 2` })
++    }
++    const over = [
++      p.x < box.x0 - EPS ? `${f(box.x0 - p.x)} m past the west edge` : '',
++      p.z < box.z0 - EPS ? `${f(box.z0 - p.z)} m past the north edge` : '',
++      p.x + p.w > box.x1 + EPS ? `${f(p.x + p.w - box.x1)} m past the east edge` : '',
++      p.z + p.d > box.z1 + EPS ? `${f(p.z + p.d - box.z1)} m past the south edge` : '',
++    ].filter(Boolean)
++    if (over.length) {
++      add({ code: 'out_of_bounds', severity: 'hard', rooms: [n], message: `${n} is ${over.join(', ')} (box x ${f(box.x0)}..${f(box.x1)}, z ${f(box.z0)}..${f(box.z1)})`, fix: `move or shrink ${n} inside the box` })
++    }
++  }
++  for (let i = 0; i < names.length; i++) {
++    for (let j = i + 1; j < names.length; j++) {
++      const a = input.placed[names[i] as string]
++      const b = input.placed[names[j] as string]
++      if (!a || !b) continue
++      const o = overlapBox(a, b)
++      if (o) {
++        add({ code: 'overlap', severity: 'hard', rooms: [names[i] as string, names[j] as string], message: `${names[i]} and ${names[j]} overlap by ${f(o.w)} x ${f(o.d)} m`, fix: `move ${names[j]} by ${f(o.w)} m in x or ${f(o.d)} m in z, or shrink one of them` })
++      }
++    }
++  }
++  if (input.stair) {
++    const p = input.placed[input.stair.name]
++    const g = input.stair.at
++    if (p && (Math.abs(p.x - g.x) > EPS || Math.abs(p.z - g.z) > EPS || Math.abs(p.w - g.w) > EPS || Math.abs(p.d - g.d) > EPS)) {
++      add({ code: 'stair_moved', severity: 'hard', rooms: [input.stair.name], message: `${input.stair.name} must be exactly at x=${f(g.x)} z=${f(g.z)} w=${f(g.w)} d=${f(g.d)} (above the ground floor stair), it is at x=${f(p.x)} z=${f(p.z)} w=${f(p.w)} d=${f(p.d)}`, fix: `set ${input.stair.name} to the ground floor stair box` })
++    }
++  }
++  for (const pair of input.pairs ?? []) {
++    const a = input.placed[pair.a]
++    const b = input.placed[pair.b]
++    if (!a || !b) continue
++    const t = touches(a, b)
++    if (pair.rule === 'adjacent' && !t) {
++      const g = gap(a, b)
++      add({ code: 'adjacency', severity: 'soft', rooms: [pair.a, pair.b], message: `${pair.a} should share a wall (at least ${MIN_SHARED} m) with ${pair.b}, it does not${g > 0 ? ` (gap ${f(g)} m)` : ''}`, fix: g > 0 ? `close the ${f(g)} m gap by moving or enlarging one of them` : `slide one along the shared edge so they overlap by ${MIN_SHARED} m or more` })
++    }
++    if (pair.rule === 'apart' && t) add({ code: 'apart', severity: 'soft', rooms: [pair.a, pair.b], message: `${pair.a} should not share a wall with ${pair.b}`, fix: `put a hall or another room between them` })
++  }
++  for (const r of input.program) {
++    const p = input.placed[r.name]
++    if (!p) continue
++    const area = p.w * p.d
++    if (Math.abs(area - r.target) / r.target > 0.3) {
++      add({ code: 'area_target', severity: 'soft', rooms: [r.name], message: `${r.name} is ${f(area)} m2, target ${f(r.target)} m2 (more than 30% off)`, fix: `resize ${r.name} toward ${f(r.target)} m2` })
++    }
++  }
++  // Access: everyone must be reachable from the entrance (or the hall) by walking through shared walls,
++  // passing only through transit rooms (hall, living, majlis, dining, kitchen, stair), not bedrooms or baths.
++  const start = input.program.filter((r) => r.kind === 'entrance' && input.placed[r.name])
++  const roots = start.length ? start : input.program.filter((r) => r.kind === 'hall' && input.placed[r.name])
++  if (roots.length) {
++    const reached = new Set(roots.map((r) => r.name))
++    const queue = roots.map((r) => r.name)
++    while (queue.length) {
++      const cur = queue.shift() as string
++      const cp = input.placed[cur] as AuditRect
++      const kind = byName.get(cur)?.kind ?? 'other'
++      if (!TRANSIT.has(kind)) continue
++      for (const r of input.program) {
++        const p = input.placed[r.name]
++        if (!p || reached.has(r.name) || !touches(cp, p)) continue
++        reached.add(r.name)
++        queue.push(r.name)
++      }
++    }
++    // The entrance usually opens onto the hall: add the hall network when the entrance touches it.
++    const hall = input.program.find((r) => r.kind === 'hall' && input.placed[r.name])
++    if (hall && start.length && !reached.has(hall.name)) {
++      add({ code: 'no_access', severity: 'soft', rooms: [start[0]!.name, hall.name], message: `${start[0]!.name} does not touch ${hall.name}, so the hall cannot be reached from the entrance`, fix: `move ${start[0]!.name} or ${hall.name} so they share a wall` })
++    }
++    for (const r of input.program) {
++      if (!input.placed[r.name] || reached.has(r.name)) continue
++      add({ code: 'no_access', severity: 'soft', rooms: [r.name], message: `${r.name} cannot be reached: it touches no hall, living or other transit room that connects to the entrance`, fix: `make ${r.name} share a wall (at least ${MIN_SHARED} m) with the hall` })
++    }
++  }
++  const total = Object.values(input.placed).filter(Boolean).reduce((s, p) => s + p.w * p.d, 0)
++  if (input.lotArea > 0 && total > input.maxCoverage * input.lotArea + 0.5) {
++    add({ code: 'coverage', severity: 'soft', rooms: [], message: `rooms cover ${f(total)} m2, more than ${Math.round(input.maxCoverage * 100)}% of the lot (${f(input.maxCoverage * input.lotArea)} m2)`, fix: 'shrink the biggest rooms' })
++  }
++  const hard = issues.filter((i) => i.severity === 'hard').length
++  return { issues, hard, soft: issues.length - hard }
++}
++
++/** The audit as text for the model: hard errors first, with numbers and a fix each. */
++export function auditText(r: AuditResult, limit = 10): string {
++  if (r.issues.length === 0) return 'Geometry audit: no errors. Areas, bounds, overlaps, neighbours and access are all correct.'
++  const sorted = [...r.issues].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'hard' ? -1 : 1))
++  const lines = sorted.slice(0, limit).map((i) => `- [${i.severity.toUpperCase()} ${i.code}] ${i.message}. Fix: ${i.fix}.`)
++  return `Geometry audit: ${r.hard} hard error(s), ${r.soft} soft issue(s).\n${lines.join('\n')}${sorted.length > limit ? `\n(${sorted.length - limit} more)` : ''}`
++}
+diff --git a/apps/editor/lib/design-state.ts b/apps/editor/lib/design-state.ts
+index ceb3638..1522677 100644
+--- a/apps/editor/lib/design-state.ts
++++ b/apps/editor/lib/design-state.ts
+@@ -1,5 +1,6 @@
+ import { z } from 'zod'
+ import { MAX_ROOM_AREA, MIN_ROOM_AREA, type Plan, validatePlan } from './agent-plan'
++import { type AuditResult, auditPlan, auditText } from './design-audit'
+ import { checkDesign, type Kind, MIN_SHARED, sharedWall } from './design-rules'
+ 
+ // The design agent's state and tools (step 7B4, agent loop). Pure module: no server imports.
+@@ -76,6 +77,10 @@ export type RunState = {
+   repairRounds: number
+   lastCheck: { score: number; issues: string[] } | null
+   log: LogEntry[]
++  single?: boolean // after one malformed batch reply the agent goes back to one action per reply
++  mode?: 'oneshot' | 'rooms' // oneshot (default): the whole floor is drawn in one call; rooms: room by room fallback
++  oneShotFails?: number // one-shot layouts refused because the audit found too many hard errors
++  auditRounds?: number // times the audit asked for repairs
+   asks?: number // how many times ask_user was used
+   qa?: { q: string[]; a: string }[] // the user's answers to the agent's questions
+   bonus?: number // extra steps granted by each resume
+@@ -173,10 +178,25 @@ export const ALLOWED: Record<Stage, string[]> = {
+   program: ['load_skill', 'search_reference_layouts', 'set_program', 'ask_user'],
+   adjacency: ['load_skill', 'search_reference_layouts', 'set_adjacency', 'ask_user'],
+   placement: ['search_reference_layouts', 'place_room', 'move_room', 'resize_room', 'remove_room', 'ask_user'],
+-  review: ['check_plan', 'place_room', 'move_room', 'resize_room', 'remove_room', 'finish', 'ask_user'],
++  review: ['check_plan', 'geometry_audit', 'place_room', 'move_room', 'resize_room', 'remove_room', 'finish', 'ask_user'],
+   done: [],
+ }
+ 
++const ROOM_TOOLS = ['place_room', 'move_room', 'resize_room', 'remove_room']
++export const ONE_SHOT_MAX_FAILS = 2
++/** A one-shot layout with more hard errors than this is refused. */
++export const oneShotLimit = (rooms: number) => Math.max(3, Math.floor(rooms / 3))
++
++/** Tools available now. In placement the model first draws the WHOLE floor with propose_layout; room by room is the fallback. */
++export function allowedFor(state: RunState): string[] {
++  const stage = stageOf(state)
++  if (stage === 'placement') {
++    if (state.mode !== 'rooms' && Object.keys(state.placed).length === 0) return ['search_reference_layouts', 'propose_layout', 'ask_user']
++    return ['search_reference_layouts', ...ROOM_TOOLS, 'geometry_audit', 'ask_user']
++  }
++  return ALLOWED[stage]
++}
++
+ // ---- action schemas (also the tool schema shown to the model) ----
+ 
+ const name = z.string().trim().min(1).max(60)
+@@ -230,6 +250,13 @@ export const actionSchema = z.discriminatedUnion('action', [
+     action: z.literal('search_reference_layouts'),
+     args: z.object({ bedrooms: z.number().int().min(1).max(10).optional(), features: z.array(z.string().max(30)).max(6).optional() }).passthrough(),
+   }),
++  z.object({
++    action: z.literal('propose_layout'),
++    args: z.object({
++      rooms: z.array(z.object({ name, x: z.number().finite(), z: z.number().finite(), w: z.number().positive(), d: z.number().positive() })).min(1).max(30),
++    }),
++  }),
++  z.object({ action: z.literal('geometry_audit'), args: z.object({}).passthrough().optional() }),
+   z.object({ action: z.literal('check_plan'), args: z.object({}).passthrough().optional() }),
+   z.object({ action: z.literal('finish'), args: z.object({}).passthrough().optional() }),
+ ])
+@@ -248,6 +275,9 @@ export const TOOL_HELP: Record<string, string> = {
+   remove_room: '{"name":"Kitchen"}  takes it off the plan so it can be placed again',
+   load_skill: '{"name":"spatial_planning"}  reads a knowledge note (read-only). The names are listed in NOTES AVAILABLE. Max 6 knowledge calls per run',
+   search_reference_layouts: '{"bedrooms":4,"features":["majlis"]}  returns the closest example layouts for this lot (read-only). Copy ideas, not numbers blindly',
++  propose_layout:
++    '{"rooms":[{"name":"Hall","x":0,"z":5,"w":14,"d":1.5},{"name":"Majlis","x":0,"z":0,"w":6,"d":5}, ...]}  draws EVERY room of the program at once (x east, z south, metres, top-left corner, inside the allowed box). The code measures it and lists the errors to repair',
++  geometry_audit: '{}  measures the plan: overlaps, bounds, areas, neighbours, access. Lists specific errors with numbers and a fix each',
+   check_plan: '{}  runs all checks and lists what to fix',
+   finish: '{}  only after check_plan; hands the plan to the user for preview',
+ }
+@@ -434,6 +464,19 @@ function put(state: RunState, who: ProgramRoom, rect: Placed, verb: string): Out
+   return { state: next, ok: true, result }
+ }
+ 
++export function auditOf(state: RunState): AuditResult {
++  const g = state.floor === 1 ? groundStair(state) : null
++  return auditPlan({
++    program: (state.program ?? []).map((r) => ({ name: r.name, kind: r.kind, target: r.target })),
++    placed: state.placed,
++    pairs: state.pairs,
++    box: boxOf(state),
++    lotArea: state.lot.width * state.lot.depth,
++    maxCoverage: MAX_COVERAGE,
++    stair: g ? { name: g.room.name, at: g.at } : null,
++  })
++}
++
+ function issuesOf(state: RunState): { score: number; issues: string[] } {
+   const plan = toPlan(state)
+   const base = checkDesign(plan, kindsOf(state))
+@@ -481,8 +524,9 @@ function issuesOf(state: RunState): { score: number; issues: string[] } {
+ /** Runs one tool. Returns the new state (unchanged when rejected) and a short result for the model. */
+ export function executeAction(state: RunState, action: Action): Outcome {
+   const stage = stageOf(state)
+-  if (!ALLOWED[stage].includes(action.action)) {
+-    return reject(state, `"${action.action}" is not available now (stage ${stage}). Use one of: ${ALLOWED[stage].join(', ')}`)
++  const allowed = allowedFor(state)
++  if (!allowed.includes(action.action)) {
++    return reject(state, `"${action.action}" is not available now (stage ${stage}). Use one of: ${allowed.join(', ')}`)
+   }
+   switch (action.action) {
+     case 'load_skill':
+@@ -601,6 +645,41 @@ export function executeAction(state: RunState, action: Action): Outcome {
+       const { [who.name]: _gone, ...rest } = state.placed
+       return { state: { ...state, placed: rest, dirty: true }, ok: true, result: `Removed ${who.name}. Place it again.` }
+     }
++    case 'propose_layout': {
++      const names = new Map((state.program ?? []).map((r) => [r.name.toLowerCase(), r.name]))
++      const placed: Record<string, Placed> = {}
++      const unknown: string[] = []
++      for (const r of action.args.rooms) {
++        const real = names.get(r.name.trim().toLowerCase())
++        if (!real) unknown.push(r.name)
++        else placed[real] = { x: snap(r.x), z: snap(r.z), w: snap(r.w), d: snap(r.d) }
++      }
++      const trial: RunState = { ...state, placed }
++      const audit = auditOf(trial)
++      const limit = oneShotLimit((state.program ?? []).length)
++      const note = unknown.length ? ` Unknown room names ignored: ${unknown.join(', ')}.` : ''
++      // Too many hard errors: the picture is wrong, so nothing is kept. After two refusals go room by room.
++      if (audit.hard > limit) {
++        const fails = (state.oneShotFails ?? 0) + 1
++        const rooms = fails >= ONE_SHOT_MAX_FAILS
++        return {
++          state: { ...state, oneShotFails: fails, ...(rooms ? { mode: 'rooms' as const } : {}) },
++          ok: false,
++          result: `Layout refused: ${audit.hard} hard errors (limit ${limit}), nothing was kept.${note}\n${auditText(audit, 8)}\n${rooms ? 'Switching to room by room: use place_room for each room, hall first.' : 'Draw the whole floor again with propose_layout, fixing these first (keep rooms inside the box, no overlaps).'}`,
++        }
++      }
++      const left = (state.program ?? []).filter((r) => !placed[r.name]).map((r) => r.name)
++      return {
++        state: { ...trial, dirty: true, lastCheck: null },
++        ok: true,
++        result: `Layout drawn: ${Object.keys(placed).length} rooms.${note}${left.length ? ` Still to place: ${left.join(', ')}.` : ''}\n${auditText(audit)}\nRepair only these errors with move_room, resize_room, place_room or remove_room, then geometry_audit. Do not redesign the floor.`,
++      }
++    }
++    case 'geometry_audit': {
++      const audit = auditOf(state)
++      const rounds = (state.auditRounds ?? 0) + (audit.issues.length > 0 ? 1 : 0)
++      return { state: { ...state, auditRounds: rounds }, ok: true, result: auditText(audit) }
++    }
+     case 'check_plan': {
+       const left = unplaced(state)
+       const res = issuesOf(state)
+@@ -616,13 +695,22 @@ export function executeAction(state: RunState, action: Action): Outcome {
+     case 'finish': {
+       const left = unplaced(state)
+       if (left.length > 0) return reject(state, `Cannot finish: not placed yet: ${left.join(', ')}`)
+-      if (state.dirty || !state.lastCheck) return reject(state, 'Cannot finish: run check_plan after your last change first.')
++      // The plan changed since the last check (or was never checked): check it now, no extra model call.
++      if (state.dirty || !state.lastCheck) state = executeAction(state, { action: 'check_plan' }).state
++      if (!state.lastCheck) return reject(state, 'Cannot finish: run check_plan first.')
++      const audit = auditOf(state)
++      if (audit.hard > 0) {
++        return reject(state, `Cannot finish: the geometry audit found ${audit.hard} hard error(s).\n${auditText(audit, 6)}`)
++      }
+       // Hard rules first: the same validator that judges the final plan. A bad plan never finishes.
+       const hard = validatePlan(toPlan(state))
+       if (!hard.ok) {
+         const list = hard.problems.slice(0, 6).map((q) => `${q.room ?? 'plan'}: ${q.message}`).join('; ')
+         return reject(state, `Cannot finish: the plan breaks hard rules: ${list}. Fix them with resize_room, move_room or remove_room (a room under ${MIN_ROOM_AREA} m2 must be made bigger), then check_plan again.`)
+       }
++      if (audit.soft > 0 && (state.auditRounds ?? 0) < 2) {
++        return { state: { ...state, auditRounds: (state.auditRounds ?? 0) + 1 }, ok: false, result: `Not finished: ${audit.soft} design issue(s) from the audit. Repair them (one repair round used), then finish again.\n${auditText(audit, 6)}` }
++      }
+       if (state.lastCheck.score < 80 && state.repairRounds < 2) {
+         return reject(state, `Score is ${state.lastCheck.score}. Repair the listed problems (you have ${2 - state.repairRounds} repair round(s) left), then check_plan again.`)
+       }
+@@ -639,7 +727,7 @@ export function executeAction(state: RunState, action: Action): Outcome {
+         const ground: FloorDone = { program: state.program ?? [], placed: state.placed, plan: { ...plan, level: 'ground', frame }, score: state.lastCheck.score }
+         const g = ground.program.find((r) => r.kind === 'stair')
+         return {
+-          state: { ...state, ground, floor: 1, program: null, pairs: null, placed: {}, dirty: false, checks: 0, repairRounds: 0, lastCheck: null },
++          state: { ...state, ground, floor: 1, program: null, pairs: null, placed: {}, dirty: false, checks: 0, repairRounds: 0, lastCheck: null, oneShotFails: 0, auditRounds: 0 },
+           ok: true,
+           result: `Ground floor finished (score ${state.lastCheck.score}/100). Now design the UPPER floor: same stair "${g?.name ?? 'Stair'}" in the same place, rooms inside the ground floor outline. Start with set_program.`,
+         }
+diff --git a/apps/editor/lib/design.test.ts b/apps/editor/lib/design.test.ts
+index f2761f4..f93fe0c 100644
+--- a/apps/editor/lib/design.test.ts
++++ b/apps/editor/lib/design.test.ts
+@@ -1,11 +1,12 @@
+ import { describe, expect, test } from 'bun:test'
+ import { finalText, handleDesignStart, handleDesignStep } from './agent-design'
+ import { fitPlanToLot, validatePlan } from './agent-plan'
+-import { buildMessages, compactState, loadSkill, NO_MODEL_LIMIT, repeatedRejects, parseAction, runStep, skillSection, type StepLlm } from './design-agent'
++import { batchOk, buildMessages, compactState, ensureSources, parseReply, preflight, resetMinutes, loadSkill, NO_MODEL_LIMIT, repeatedRejects, parseAction, runStep, skillSection, type StepLlm } from './design-agent'
+ import { listSkills, loadLayouts, loadKnowledge, searchLayouts } from './design-knowledge'
+ import { latinDigits, looksLikeLayoutRequest, lotFromText, statedBedrooms } from './design-brief'
++import { auditPlan, auditText } from './design-audit'
+ import { checkDesign, kindOf, sharedWall } from './design-rules'
+-import { type Action, answerRun, executeAction, maxSteps, newRun, RESUME_BONUS, resumeRun, type RunState, stageOf, suggestSpot, toPlan } from './design-state'
++import { type Action, allowedFor, answerRun, auditOf, executeAction, maxSteps, newRun, RESUME_BONUS, resumeRun, type RunState, stageOf, suggestSpot, toPlan } from './design-state'
+ 
+ const sq = (x: number, z: number, w: number, d: number) => [
+   [x, z],
+@@ -13,7 +14,7 @@ const sq = (x: number, z: number, w: number, d: number) => [
+   [x + w, z + d],
+   [x, z + d],
+ ]
+-const fresh = () => newRun({ runId: 'r1', message: 'villa 20x20 with 3 bedrooms', ar: false, lot: { width: 20, depth: 20 }, lotSource: 'message' })
++const fresh = (): RunState => ({ ...newRun({ runId: 'r1', message: 'villa 20x20 with 3 bedrooms', ar: false, lot: { width: 20, depth: 20 }, lotSource: 'message' }), mode: 'rooms' })
+ const act = (state: RunState, a: Action) => executeAction(state, a)
+ 
+ /** Drives a state through brief, program and adjacency with a small 6-room program. */
+@@ -112,7 +113,7 @@ describe('design tools', () => {
+       s = r.state
+     }
+     expect(stageOf(s)).toBe('review')
+-    expect(act(s, { action: 'finish' }).ok).toBe(false) // not checked yet
++    expect(act(s, { action: 'finish' }).state.checks).toBe(1) // finish checks the plan itself
+     s = act(s, { action: 'check_plan' }).state
+     expect(s.checks).toBe(1)
+     const done = act(s, { action: 'finish' })
+@@ -141,7 +142,9 @@ describe('design tools', () => {
+     expect(act(s, { action: 'finish' }).ok).toBe(false)
+     s = act(s, { action: 'check_plan' }).state
+     expect(s.repairRounds).toBe(2)
+-    expect(act(s, { action: 'finish' }).state.status).toBe('done')
++    // soft audit issues get repair rounds too, then the plan may finish (hard errors never pass)
++    for (let k = 0; k < 3 && s.status === 'running'; k++) s = act(s, { action: 'finish' }).state
++    expect(s.status).toBe('done')
+   })
+ })
+ 
+@@ -266,11 +269,12 @@ describe('knowledge tools and reference layouts (7B4c)', () => {
+       if (!r.ok) throw new Error(`${l.id}: ${r.result}`)
+       s = r.state
+       s = act(s, { action: 'set_adjacency', args: { pairs: l.adjacency as never } }).state
+-      for (const x of l.rooms) {
+-        r = act(s, { action: 'place_room', args: { name: x.name, w: x.w, d: x.d, x: x.x, z: x.z } })
+-        if (!r.ok) throw new Error(`${l.id} ${x.name}: ${r.result}`)
+-        s = r.state
+-      }
++      // the whole floor in ONE call, as the model will do it
++      r = act(s, { action: 'propose_layout', args: { rooms: l.rooms.map((x) => ({ name: x.name, x: x.x, z: x.z, w: x.w, d: x.d })) } })
++      if (!r.ok) throw new Error(`${l.id}: ${r.result}`)
++      s = r.state
++      const audit = auditOf(s)
++      if (audit.hard > 0) throw new Error(`${l.id}: ${auditText(audit)}`)
+       r = act(s, { action: 'check_plan', args: {} })
+       if ((r.state.lastCheck?.score ?? 0) < 80) throw new Error(`${l.id}: ${r.result}`)
+     }
+@@ -297,10 +301,10 @@ describe('knowledge tools and reference layouts (7B4c)', () => {
+     let s = fresh()
+     for (let k = 0; k < 3; k++) s = (await runStep(s, llm)).state
+     expect(stageOf(s)).toBe('program')
+-    expect(s.knowledge?.length).toBe(2)
++    expect(s.knowledge?.length).toBe(3)
+     expect(s.log.every((e) => e.ok)).toBe(true)
+     await runStep(s, llm)
+-    expect(seen[seen.length - 1]!.includes('NOTES YOU LOADED')).toBe(true)
++    expect(seen[seen.length - 1]!.includes('NOTES (already loaded')).toBe(true)
+     expect(seen[seen.length - 1]!.includes('villa_20x20_4bed_majlis')).toBe(true)
+     // 6 knowledge calls max: later ones are refused
+     let t = s
+@@ -548,18 +552,56 @@ describe('resume, repeated rejections, no-reply (7B4e)', () => {
+     expect(r.entry?.ok).toBe(true)
+   })
+ 
+-  test('program gate: sources must be read first; no reference found still counts as read', async () => {
+-    const prog = '{"why":"x","action":"set_program","args":{"rooms":[{"name":"Majlis","type":"majlis","area":30},{"name":"Hall","type":"hall","area":10},{"name":"Bed 1","type":"bed","area":14}]}}'
+-    let s = executeAction(fresh(), { action: 'set_brief', args: { bedrooms: 3, bathrooms: 3 } }).state
+-    const r = await runStep(s, async () => ({ ok: true, reply: prog, model: 'm' }))
+-    expect(r.entry?.ok).toBe(false)
+-    expect(r.entry?.result.includes('saudi_building_code')).toBe(true)
+-    expect(r.entry?.result.includes('search_reference_layouts')).toBe(true)
+-    for (const reply of ['{"why":"a","action":"load_skill","args":{"name":"saudi_building_code"}}', '{"why":"b","action":"load_skill","args":{"name":"spatial_planning"}}', '{"why":"c","action":"search_reference_layouts","args":{}}']) {
+-      s = (await runStep(s, async () => ({ ok: true, reply, model: 'm' }))).state
+-    }
+-    const titles = (s.knowledge ?? []).map((k) => k.title)
++  test('program gate (preflight) and preloaded sources: no model call is spent reading notes', async () => {
++    const prog = { action: 'set_program', args: { rooms: [{ name: 'Majlis', type: 'majlis', area: 30 }, { name: 'Hall', type: 'hall', area: 10 }, { name: 'Bed 1', type: 'bed', area: 14 }] } } as Action
++    const s = executeAction(fresh(), { action: 'set_brief', args: { bedrooms: 3, bathrooms: 3 } }).state
++    expect(preflight(s, prog)?.includes('saudi_building_code')).toBe(true)
++    const pre = ensureSources(s)
++    const titles = (pre.knowledge ?? []).map((k) => k.title)
+     expect(titles.includes('saudi_building_code') && titles.includes('spatial_planning') && titles.includes('reference layouts')).toBe(true)
++    expect(preflight(pre, prog)).toBe(null)
++    expect(pre.log.length).toBe(s.log.length)
++    // runStep preloads before the model sees the prompt
++    let seen = ''
++    const r = await runStep(s, async (m) => {
++      seen = m.map((x) => x.content).join('\n')
++      return { ok: true, reply: JSON.stringify(prog), model: 'm' }
++    })
++    expect(seen.includes('## spatial_planning')).toBe(true)
++    expect(r.entry?.action).toBe('set_program')
++  })
++
++  test('batch replies: several place_room calls run in order and stop at the first rejection', async () => {
++    const base = placeHall(upToPlacement())
++    expect(batchOk(base)).toBe(true)
++    expect(buildMessages(base, '')[0]!.content.includes('"actions"')).toBe(true)
++    const good = (name: string, w: number, d: number, rel: unknown) => ({ action: 'place_room', args: { name, w, d, rel } })
++    const reply = JSON.stringify({ why: 'public side', actions: [good('Majlis', 6, 4, { to: 'Hall', side: 'north', align: 'start' }), good('Bed 1', 4, 4, { to: 'Hall', side: 'south', align: 'start' }), { action: 'place_room', args: { name: 'Kitchen', w: 4, d: 3, x: 0, z: 5 } }, good('Bath 1', 2, 3, { to: 'Bed 1', side: 'east', align: 'start' })] })
++    const r = await runStep(base, async () => ({ ok: true, reply, model: 'm' }))
++    const added = r.state.log.slice(base.log.length)
++    expect(added.map((e) => e.ok)).toEqual([true, true, false])
++    expect(added.map((e) => e.action)).toEqual(['place_room', 'place_room', 'place_room'])
++    expect(r.state.placed.Majlis != null && r.state.placed['Bed 1'] != null).toBe(true)
++    expect(r.state.placed['Bath 1']).toBeUndefined()
++    // a malformed batch switches to single replies, and the prompt stops offering batches
++    const bad = await runStep(base, async () => ({ ok: true, reply: '{"why":"x","actions":[{"action":"place_room","args":{"name":"Majlis"}}]}', model: 'm' }))
++    expect(bad.state.single).toBe(true)
++    expect(bad.entry?.result.startsWith('Bad reply')).toBe(true)
++    expect(batchOk(bad.state)).toBe(false)
++    expect(buildMessages(bad.state, '')[0]!.content.includes('"actions"')).toBe(false)
++    // single replies still work, and a batch is limited to 5
++    expect(parseReply('{"why":"x","action":"check_plan","args":{}}').ok).toBe(true)
++    expect(parseReply(JSON.stringify({ actions: Array.from({ length: 6 }, () => ({ action: 'check_plan' })) })).ok).toBe(false)
++  })
++
++  test('a long rate limit stops the run at once, a short one keeps retrying', async () => {
++    expect(resetMinutes('All models exhausted. Soonest reset ~11h. 2 models skipped')).toBe(660)
++    expect(resetMinutes('retry later')).toBe(0)
++    const long = await runStep(fresh(), async () => ({ ok: false, error: '429 rate_limited: Soonest reset ~11h' }))
++    expect(long.state.status).toBe('failed')
++    expect(long.state.failure?.includes('11')).toBe(true)
++    const short = await runStep(fresh(), async () => ({ ok: false, error: '429 rate_limited: Soonest reset ~1m' }))
++    expect(short.state.status).toBe('running')
+   })
+ 
+   test('notes are listed from the knowledge folder', () => {
+@@ -590,7 +632,117 @@ describe('resume, repeated rejections, no-reply (7B4e)', () => {
+     s = { ...s, placed: { ...s.placed, 'Bath 1': { ...s.placed['Bath 1']!, w: 1.5, d: 2 } } }
+     const fin = act(s, { action: 'finish' })
+     expect(fin.ok).toBe(false)
+-    expect(fin.result.includes('hard rules')).toBe(true)
++    expect(fin.result.includes('geometry audit') || fin.result.includes('hard rules')).toBe(true)
+     expect(fin.ok).toBe(false)
+   })
+ })
++
++describe('one-shot design and geometry audit', () => {
++  const prog = [
++    { name: 'Hall', kind: 'hall', target: 18 },
++    { name: 'Majlis', kind: 'majlis', target: 24 },
++    { name: 'Entrance', kind: 'entrance', target: 8 },
++    { name: 'Kitchen', kind: 'kitchen', target: 12 },
++    { name: 'Bed 1', kind: 'bed', target: 16 },
++    { name: 'Bed 2', kind: 'bed', target: 16 },
++    { name: 'Bath 1', kind: 'bath', target: 6 },
++  ]
++  const good = {
++    Hall: { x: 0, z: 5, w: 12, d: 1.5 },
++    Majlis: { x: 0, z: 1, w: 6, d: 4 },
++    Entrance: { x: 6, z: 1, w: 2, d: 4 },
++    Kitchen: { x: 8, z: 1, w: 4, d: 4 },
++    'Bed 1': { x: 0, z: 6.5, w: 4, d: 4 },
++    'Bed 2': { x: 4, z: 6.5, w: 4, d: 4 },
++    'Bath 1': { x: 8, z: 6.5, w: 3, d: 2 },
++  }
++  const base = { program: prog, pairs: [{ a: 'Kitchen', b: 'Entrance', rule: 'adjacent' as const }], box: { x0: 0, z0: 0, x1: 17, z1: 17 }, lotArea: 400, maxCoverage: 0.55 }
++
++  test('audit: a correct drawing has no hard errors, a wrong one lists each error with numbers', () => {
++    const ok = auditPlan({ ...base, placed: good })
++    expect(ok.hard).toBe(0)
++    const bad = auditPlan({
++      ...base,
++      placed: { ...good, Kitchen: { x: 7, z: 1, w: 4, d: 4 }, 'Bath 1': { x: 8, z: 6.5, w: 1.5, d: 2 }, 'Bed 2': { x: 4, z: 15, w: 4, d: 4 }, Majlis: undefined as never },
++    })
++    const codes = bad.issues.map((i) => i.code)
++    expect(codes.includes('overlap')).toBe(true)
++    expect(codes.includes('area_range')).toBe(true)
++    expect(codes.includes('out_of_bounds')).toBe(true)
++    expect(codes.includes('missing')).toBe(true)
++    expect(bad.issues.find((i) => i.code === 'overlap')?.message.includes('1 x 4')).toBe(true)
++    expect(bad.issues.find((i) => i.code === 'out_of_bounds')?.message.includes('2 m past the south edge')).toBe(true)
++    expect(auditText(bad).includes('Fix:')).toBe(true)
++  })
++
++  test('audit: neighbour rule, access through dead-end rooms, and a moved stair', () => {
++    const far = auditPlan({ ...base, placed: { ...good, Kitchen: { x: 13, z: 1, w: 4, d: 4 } } })
++    expect(far.issues.some((i) => i.code === 'adjacency' && i.message.includes('gap 5 m'))).toBe(true)
++    // a bedroom that only touches another bedroom (a dead end) has no access
++    const hidden = auditPlan({ ...base, placed: { ...good, 'Bed 2': { x: 0, z: 10.5, w: 4, d: 4 } } })
++    expect(hidden.issues.some((i) => i.code === 'no_access' && i.rooms[0] === 'Bed 2')).toBe(true)
++    const stair = auditPlan({ ...base, placed: good, stair: { name: 'Hall', at: { x: 0, z: 5, w: 12, d: 2 } } })
++    expect(stair.issues.some((i) => i.code === 'stair_moved')).toBe(true)
++  })
++
++  const withProgram = (): RunState => {
++    let s: RunState = newRun({ runId: 'o1', message: 'villa 17x17 with 2 bedrooms', ar: false, lot: { width: 20, depth: 20 }, lotSource: 'message' })
++    s = act(s, { action: 'set_brief', args: { bedrooms: 2, bathrooms: 1 } }).state
++    s = act(s, { action: 'set_program', args: { rooms: prog.map((r) => ({ name: r.name, type: r.kind as never, area: r.target })) } }).state
++    return act(s, { action: 'set_adjacency', args: { pairs: base.pairs } }).state
++  }
++  const layoutReply = (rects: Record<string, { x: number; z: number; w: number; d: number }>) =>
++    JSON.stringify({ why: 'whole floor', action: 'propose_layout', args: { rooms: Object.entries(rects).map(([name, r]) => ({ name, ...r })) } })
++
++  test('the whole floor is drawn in ONE call; only the audit errors are repaired; then finish', async () => {
++    const s0 = withProgram()
++    expect(stageOf(s0)).toBe('placement')
++    expect(allowedFor(s0).includes('propose_layout') && !allowedFor(s0).includes('place_room')).toBe(true)
++    let seen = ''
++    const r = await runStep(s0, async (m) => {
++      seen = m.map((x) => x.content).join('\n')
++      return { ok: true, reply: layoutReply(good), model: 'm' }
++    })
++    expect(seen.includes('DESIGN SHEET')).toBe(true)
++    expect(r.entry?.ok).toBe(true)
++    expect(r.entry?.action).toBe('propose_layout')
++    expect(Object.keys(r.state.placed).length).toBe(7)
++    expect(stageOf(r.state)).toBe('review')
++    expect(allowedFor(r.state).includes('geometry_audit') && allowedFor(r.state).includes('move_room')).toBe(true)
++    // one model call so far for the whole floor; now the finish needs only the audit to pass
++    let s = r.state
++    for (let k = 0; k < 3 && s.status === 'running'; k++) s = act(s, { action: 'finish' }).state
++    expect(s.status).toBe('done')
++    expect(validatePlan(s.plan).ok).toBe(true)
++  })
++
++  test('a drawing with a hard error is accepted for repair, but finish refuses until the audit is clean', () => {
++    const s0 = withProgram()
++    const r = act(s0, { action: 'propose_layout', args: { rooms: Object.entries({ ...good, Kitchen: { x: 7, z: 1, w: 4, d: 4 } }).map(([name, v]) => ({ name, ...v })) } })
++    if (!r.ok) throw new Error(r.result)
++    expect(r.result.includes('overlap')).toBe(true)
++    const fin = act(r.state, { action: 'finish' })
++    if (fin.ok || !fin.result.includes('geometry audit')) throw new Error('FIN ' + fin.ok + ' ' + fin.result)
++    // repair exactly that: move the kitchen, audit again
++    let s = act(r.state, { action: 'move_room', args: { name: 'Kitchen', x: 8, z: 1 } }).state
++    if (auditOf(s).hard !== 0) throw new Error('MOVE ' + auditText(auditOf(s)))
++    expect(/(no errors|0 hard)/.test(act(s, { action: 'geometry_audit' }).result)).toBe(true)
++  })
++
++  test('too many hard errors: the drawing is refused and nothing is kept; after two refusals it falls back to room by room', () => {
++    let s = withProgram()
++    const jumble = Object.fromEntries(Object.keys(good).map((n) => [n, { x: 1, z: 1, w: 5, d: 5 }]))
++    const rooms = Object.entries(jumble).map(([name, v]) => ({ name, ...v }))
++    let r = act(s, { action: 'propose_layout', args: { rooms } })
++    expect(r.ok).toBe(false)
++    expect(r.result.includes('nothing was kept')).toBe(true)
++    expect(Object.keys(r.state.placed).length).toBe(0)
++    expect(r.state.oneShotFails).toBe(1)
++    expect(r.state.mode).toBeUndefined()
++    r = act(r.state, { action: 'propose_layout', args: { rooms } })
++    expect(r.state.mode).toBe('rooms')
++    expect(r.result.includes('room by room')).toBe(true)
++    expect(allowedFor(r.state).includes('place_room')).toBe(true)
++    expect(act(r.state, { action: 'place_room', args: { name: 'Hall', w: 12, d: 1.5, x: 0, z: 5 } }).ok).toBe(true)
++  })
++})
+diff --git a/apps/editor/skills/house-design/SKILL.md b/apps/editor/skills/house-design/SKILL.md
+index 81a1cb6..8083b64 100644
+--- a/apps/editor/skills/house-design/SKILL.md
++++ b/apps/editor/skills/house-design/SKILL.md
+@@ -32,7 +32,7 @@ Goal: know how many bedrooms and bathrooms, and which special rooms the user wan
+ ## Stage program
+ 
+ Goal: the room list with a target area for each room, inside the area budget.
+-0. READ YOUR SOURCES FIRST (the tool refuses set_program until you did): load_skill saudi_building_code, load_skill spatial_planning, and search_reference_layouts. Then decide the program yourself, using what they say. If the saudi_building_code note has no values, ask the user (ask_user) only if a code rule is essential for this house, otherwise continue and say it is not code-checked.
++0. YOUR SOURCES ARE ALREADY LOADED in NOTES (Saudi code note, spatial planning note, closest example layout). Use them when you write the program and say in the program which example you follow. If the saudi_building_code note has no values, ask the user (ask_user) only if a code rule is essential for this house, otherwise continue and say it is not code-checked.
+ 1. Include a Hall or corridor (type hall), 1.2 to 1.5 m wide and long enough to touch most rooms. Without it the rooms cannot be reached.
+ 2. Typical areas in m2 (assumptions): majlis 20-32, living 18-30, dining 12-20, kitchen 10-16, master bedroom 18-24, other bedroom 12-16, bathroom 4-7, laundry 4-6, store 4-6, entrance 6-10, hall 8-20.
+ 3. Give the master bedroom its own bathroom. Give each other bedroom a bathroom next to it or one shared bathroom for two bedrooms.
+@@ -51,9 +51,25 @@ Rules of thumb (Gulf villa, from a study of Jeddah houses and general planning g
+ - Hall touches: entrance, majlis, living, dining, kitchen and every bedroom.
+ Use the spatial_planning note for the pairs. Call set_adjacency with pairs. Use rule "adjacent" or "apart".
+ 
+-## Stage placement
++## Stage oneshot
+ 
+-Goal: place every room, one room per call, in a good order. Prefer relative placement: say which placed room it goes beside and on which side, and let the tool compute x and z.
++You now draw the WHOLE floor at once, so you keep the full picture. First think it through (the program, the neighbour rules and the DESIGN SHEET are in your state), then call propose_layout ONCE with every room of the program as a rectangle {name, x, z, w, d}.
++
++How to think (do this in your head before the call):
++1. Zoning. Hall as a spine through the house. Public zone on one side of it (majlis nearest the entrance, then living, dining, kitchen with service rooms). Private zone on the other side (master bedroom with its bath, other bedrooms, baths between bedrooms).
++2. Rows. Fit each zone into rows. Rooms in one row share the same z and the same depth, so the row has straight edges and no gaps. Row widths add up to the box width at most.
++3. Sizes. Use the DESIGN SHEET sizes: each room's w x d should be close to its target m2. The rows' depths plus the hall depth must fit the box depth.
++4. Coordinates. Work them out one row at a time: x of the next room = x + w of the previous one, so shared walls use identical numbers. Check the sums against the box before you answer.
++5. Neighbours and access. Every room touches the hall or a public room. Rooms in the neighbour rules touch (adjacent) or do not (apart). Use the reference layout for the pattern, not its numbers.
++6. Two floors: on the upper floor the stair must be exactly the ground floor stair box, and all rooms stay inside the ground outline.
++
++The code then measures your drawing (geometry audit). It never moves a room. If it finds too many hard errors it refuses the drawing and you draw again. After two refusals you place room by room.
++
++## Stage placement rooms
++
++You may send up to 5 place_room calls in ONE reply as {"why":"...","actions":[{...},{...}]}. They run in order and stop at the first rejection. Place the hall first, then the rooms that attach to it.
++
++Goal: place every room, one room per call (several calls per reply allowed), in a good order. Prefer relative placement: say which placed room it goes beside and on which side, and let the tool compute x and z.
+ Method (a hall in the middle, public rooms on one long side, private rooms on the other):
+ 1. Place the Hall first as one long strip near the middle of the box, for example w = 12 to 16 and d = 1.5, at x=0 and a z that leaves room above and below.
+ 2. Place the public rooms along the north side of the Hall, side by side (side "north" of the Hall for the first, then "east" of the previous one). Order: majlis, entrance, living, dining, kitchen, laundry or store.
+@@ -68,7 +84,7 @@ Hard rules (finish is refused while any is broken): every room between 4 and 400
+ 
+ If you are stuck (the same problem rejected again and again, or no way to fit a room), call ask_user with one short question: which room to shrink or drop, or whether a bigger lot or a second floor is possible.
+ 
+-Goal: check the plan and repair it, at most 2 repair rounds.
++Goal: repair only what the geometry audit lists (AUDIT NOW in your state), then finish. Do not redesign the floor. Hard errors (overlap, outside the box, area under 4 m2, missing room, moved stair) must go to zero. Soft issues (neighbour rule broken, area far from target, room without access) should be fixed when it is cheap: move_room or resize_room for that room, then geometry_audit. At most 2 repair rounds.
+ 1. Call check_plan. It returns a score and a list of problems (rooms not touching the hall, detached rooms, wanted neighbours not touching, areas far from target, empty space between rooms).
+ 2. Fix the listed problems with the smallest change: move or resize one room at a time. Then call check_plan again.
+ 3. When the score is 80 or more, or after 2 repair rounds, call finish. The user sees the plan as a preview and decides whether to apply it.

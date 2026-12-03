@@ -22,6 +22,7 @@ import {
   showsPluginManager,
 } from '../../../lib/plugin-panels'
 import { IconRefImage } from '../icon-ref'
+import { uiFlag } from '../../../lib/ui-flags'
 import { ErrorBoundary } from '../primitives/error-boundary'
 import type { ExtraPanel } from './icon-rail'
 
@@ -137,7 +138,10 @@ export function useHostPanels(hostPanels?: ExtraPanel[]): ExtraPanel[] {
       (p) =>
         !hostIds.has(p.id) &&
         (p.workspaces ?? ['edit']).includes(workspaceMode) &&
-        (!p.pluginId || installedPlugins.includes(p.pluginId)),
+        (!p.pluginId || installedPlugins.includes(p.pluginId)) &&
+        // The pluginsManager flag hides the whole Plugins section of the rail, not only the
+        // manager entry. Installed plugins keep running; only their panels leave the rail.
+        (uiFlag('pluginsManager') || !p.pluginId),
     )
     .map(
       (p): ExtraPanel => ({
@@ -152,6 +156,7 @@ export function useHostPanels(hostPanels?: ExtraPanel[]): ExtraPanel[] {
   // The manager tab is the one panel the editor contributes itself, so it is
   // also the one that can be alone in the rail — see `showsPluginManager`.
   const manager =
+    uiFlag('pluginsManager') &&
     !hostIds.has(pluginsManagerPanel.id) &&
     showsPluginManager({
       managedPluginCount: managedPluginIds(registered).length,

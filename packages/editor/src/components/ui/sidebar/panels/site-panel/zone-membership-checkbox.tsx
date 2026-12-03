@@ -16,7 +16,7 @@ export function ZoneMembershipCheckbox({
     <Checkbox
       aria-label={i18n._({ id: 'editor.sidebar.panels.sitePanel.zoneMembershipCheckbox.inUnitname', message: 'In {unitName}', values: { unitName } })}
       checked={checked}
-      className="mr-2"
+      className="me-2"
       onCheckedChange={onToggle}
       onDoubleClick={(event) => event.stopPropagation()}
     />

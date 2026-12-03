@@ -227,7 +227,7 @@ function ChatColumn({
   return (
     <div
       className={cn(
-        'relative h-full shrink-0 flex-col border-border/50 border-r',
+        'relative h-full shrink-0 flex-col border-border/50 border-e',
         hidden ? 'hidden' : 'flex',
       )}
       data-surface="chat-column"
@@ -326,7 +326,7 @@ function ToolColumn({
   const closeLabel = i18n._({ id: 'editor.sidebar.toolDock.close', message: 'Close panel' })
   return (
     <div
-      className="relative flex h-full shrink-0 flex-col border-border/50 border-r bg-sidebar text-sidebar-foreground"
+      className="relative flex h-full shrink-0 flex-col border-border/50 border-e bg-sidebar text-sidebar-foreground"
       data-surface="tool-panel-column"
       ref={toolRef}
       style={{
@@ -335,7 +335,7 @@ function ToolColumn({
         transition: isDragging ? 'none' : 'width 150ms ease',
       }}
     >
-      <div className="flex h-11 shrink-0 items-center gap-2 border-border/50 border-b pr-1.5 pl-4">
+      <div className="flex h-11 shrink-0 items-center gap-2 border-border/50 border-b pe-1.5 ps-4">
         <p className="min-w-0 flex-1 truncate font-medium text-sm">{tab.label}</p>
         <button
           aria-label={closeLabel}

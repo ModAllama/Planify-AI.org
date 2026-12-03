@@ -1,6 +1,6 @@
 'use client'
 
-import { usePascalI18n } from '@pascal-app/core'
+import { useLocale, usePascalI18n } from '@pascal-app/core'
 import type { AssetInput } from '@pascal-app/core'
 import NextImage from 'next/image'
 import { useEffect, useState } from 'react'
@@ -8,6 +8,7 @@ import { triggerSFX } from '../../../../../lib/sfx-bus'
 import { cn } from '../../../../../lib/utils'
 import type { CatalogCategory } from '../../../../../store/use-editor'
 import useEditor from '../../../../../store/use-editor'
+import { elementTabLabel } from '../../../../../lib/ar-labels'
 import { furnishTools } from '../../../action-menu/furnish-tools'
 import { CATALOG_ITEMS } from '../../../item-catalog/catalog-items'
 import { ItemCatalog } from '../../../item-catalog/item-catalog'
@@ -100,6 +101,7 @@ function LegacyItemsPanel({
   showTagFilters?: boolean
 }) {
   const i18n = usePascalI18n()
+  const arabic = useLocale().startsWith('ar')
   const mode = useEditor((s) => s.mode)
   const catalogCategory = useEditor((s) => s.catalogCategory)
   const setMode = useEditor((s) => s.setMode)
@@ -217,13 +219,13 @@ function LegacyItemsPanel({
               type="button"
             >
               <NextImage
-                alt={i18n._(cat.label)}
+                alt={elementTabLabel(cat.catalogCategory, i18n._(cat.label), arabic)}
                 className={cn('size-7 object-contain', !isActive && 'opacity-60 grayscale')}
                 height={28}
                 src={cat.iconSrc}
                 width={28}
               />
-              <span className="font-medium text-[10px] leading-none">{i18n._(cat.label)}</span>
+              <span className="font-medium text-[10px] leading-none">{elementTabLabel(cat.catalogCategory, i18n._(cat.label), arabic)}</span>
             </button>
           )
         })}
@@ -295,7 +297,7 @@ function LegacyItemsPanel({
                   return (
                     <button
                       className={cn(
-                        'inline-flex cursor-pointer items-center gap-1 rounded-md py-0.5 pr-1.5 pl-2 font-medium text-xs capitalize transition-colors',
+                        'inline-flex cursor-pointer items-center gap-1 rounded-md py-0.5 pe-1.5 ps-2 font-medium text-xs capitalize transition-colors',
                         isActive
                           ? 'bg-blue-500 text-white'
                           : isEmpty
@@ -335,7 +337,7 @@ function LegacyItemsPanel({
                   return (
                     <button
                       className={cn(
-                        'inline-flex cursor-pointer items-center gap-1 rounded-md py-0.5 pr-1.5 pl-2 font-medium text-xs capitalize transition-colors',
+                        'inline-flex cursor-pointer items-center gap-1 rounded-md py-0.5 pe-1.5 ps-2 font-medium text-xs capitalize transition-colors',
                         isActive
                           ? 'bg-violet-500 text-white'
                           : isEmpty

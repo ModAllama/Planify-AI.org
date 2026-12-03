@@ -323,11 +323,11 @@ export function PanelWrapper({
           onPointerMove={handleHeaderPointerMove}
           onPointerUp={handleHeaderPointerUp}
         >
-          <div className={cn('flex min-w-0 items-center gap-2', titleContent && 'flex-1 pr-2')}>
+          <div className={cn('flex min-w-0 items-center gap-2', titleContent && 'flex-1 pe-2')}>
             {onBack && (
               <button
                 aria-label={i18n._({ id: 'editor.panels.panelWrapper.back', message: 'Back' })}
-                className="mr-1 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-black/8 dark:hover:bg-[#3e3e3e] hover:text-foreground"
+                className="me-1 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-black/8 dark:hover:bg-[#3e3e3e] hover:text-foreground"
                 onClick={onBack}
                 type="button"
               >

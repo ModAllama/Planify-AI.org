@@ -15,8 +15,8 @@
 
 @theme {
   --font-sans:
-    var(--font-barlow), var(--font-geist-sans), ui-sans-serif, system-ui,
-    sans-serif;
+    var(--font-barlow), var(--font-arabic), var(--font-geist-sans),
+    ui-sans-serif, system-ui, sans-serif;
   --font-mono:
     var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Monaco,
     Consolas, monospace;
@@ -24,14 +24,14 @@
     var(--font-geist-pixel-square), var(--font-geist-mono), ui-monospace,
     SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --font-barlow:
-    var(--font-barlow), var(--font-geist-sans), ui-sans-serif, system-ui,
-    sans-serif;
+    var(--font-barlow), var(--font-arabic), var(--font-geist-sans),
+    ui-sans-serif, system-ui, sans-serif;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-barlow), sans-serif;
+  --font-sans: var(--font-barlow), var(--font-arabic), sans-serif;
   --font-mono: var(--font-geist-mono), monospace;
   --font-pixel:
     var(--font-geist-pixel-square), var(--font-geist-mono), monospace;
@@ -72,73 +72,71 @@
 
 :root {
   --radius: 0.625rem;
-  --background: oklch(0.998 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(0.998 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(0.998 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
+  --background: oklch(0.979 0.006 264.5);
+  --foreground: oklch(0.183 0.077 275.7);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.183 0.077 275.7);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.183 0.077 275.7);
+  --primary: oklch(0.183 0.077 275.7);
   --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.953 0.02 233.9);
+  --secondary-foreground: oklch(0.183 0.077 275.7);
+  --muted: oklch(0.953 0.02 233.9);
+  --muted-foreground: oklch(0.51 0.058 273.3);
+  --accent: oklch(0.953 0.02 233.9);
+  --accent-foreground: oklch(0.183 0.077 275.7);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --border: oklch(0.915 0.018 264.5);
+  --input: oklch(0.915 0.018 264.5);
+  --ring: oklch(0.693 0.133 233.2);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar: oklch(1 0 0);
+  --sidebar-foreground: oklch(0.183 0.077 275.7);
+  --sidebar-primary: oklch(0.693 0.133 233.2);
   --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar-accent: oklch(0.953 0.02 233.9);
+  --sidebar-accent-foreground: oklch(0.183 0.077 275.7);
+  --sidebar-border: oklch(0.915 0.018 264.5);
+  --sidebar-ring: oklch(0.693 0.133 233.2);
 }
 
 .dark {
-  --background: oklch(0.205 0 0); /* ~171717 */
+  --background: oklch(0.186 0.049 275.3);
   --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
+  --card: oklch(0.224 0.058 275);
   --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
+  --popover: oklch(0.224 0.058 275);
   --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
+  --primary: oklch(0.693 0.133 233.2);
+  --primary-foreground: oklch(0.183 0.077 275.7);
+  --secondary: oklch(0.265 0.069 274.9);
   --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(
-    0.235 0 0
-  ); /* slightly lighter than background (0.205) but darker than previous (0.269) */
+  --muted: oklch(0.265 0.069 274.9);
+  --muted-foreground: oklch(0.721 0.053 274);
+  --accent: oklch(0.265 0.069 274.9);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --border: oklch(0.693 0.04 275 / 22%);
+  --input: oklch(0.693 0.04 275 / 28%);
+  --ring: oklch(0.693 0.133 233.2);
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
   --chart-3: oklch(0.769 0.188 70.08);
   --chart-4: oklch(0.627 0.265 303.9);
   --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.205 0 0);
+  --sidebar: oklch(0.186 0.049 275.3);
   --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.235 0 0); /* matching accent */
+  --sidebar-primary: oklch(0.693 0.133 233.2);
+  --sidebar-primary-foreground: oklch(0.183 0.077 275.7);
+  --sidebar-accent: oklch(0.265 0.069 274.9);
   --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --sidebar-border: oklch(0.693 0.04 275 / 22%);
+  --sidebar-ring: oklch(0.693 0.133 233.2);
 }
 
 @layer base {
@@ -204,4 +202,89 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+/* Planify brand (ui-24): cyan accent over navy chrome. Delete this block to revert. */
+:root {
+  --primary: #29a9e1;
+  --primary-foreground: #0b0b33;
+  --ring: #29a9e1;
+  --sidebar-primary: #29a9e1;
+  --sidebar-primary-foreground: #0b0b33;
+  --sidebar-ring: #29a9e1;
+}
+
+.dark {
+  --primary: #29a9e1;
+  --primary-foreground: #0b0b33;
+  --ring: #29a9e1;
+  --sidebar: #0b0b33;
+  --sidebar-foreground: #f4f6ff;
+  --sidebar-accent: #151a4d;
+  --sidebar-accent-foreground: #f4f6ff;
+  --sidebar-border: #232a63;
+  --sidebar-primary: #29a9e1;
+  --sidebar-primary-foreground: #0b0b33;
+  --sidebar-ring: #29a9e1;
+}
+/* Small windows (ui-29): size full-screen shells to the visible viewport, not the browser's largest one. Delete to revert. */
+.h-screen {
+  height: 100vh;
+  height: 100dvh;
+}
+
+.min-h-screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.max-h-dvh {
+  max-height: 100dvh;
+}
+/* Softer dark theme (ui-33): less saturated navy, no pure white text, lower contrast for long sessions.
+   Brand cyan stays. Delete this block to go back to the ui-24 dark colours. */
+.dark {
+  --background: #171a2c;
+  --foreground: #e3e7f1;
+  --card: #1e2238;
+  --card-foreground: #e3e7f1;
+  --popover: #1e2238;
+  --popover-foreground: #e3e7f1;
+  --secondary: #262b46;
+  --secondary-foreground: #e3e7f1;
+  --muted: #262b46;
+  --muted-foreground: #98a1bb;
+  --accent: #262b46;
+  --accent-foreground: #e3e7f1;
+  --border: rgb(168 178 214 / 16%);
+  --input: rgb(168 178 214 / 22%);
+  --sidebar: #141729;
+  --sidebar-foreground: #e3e7f1;
+  --sidebar-accent: #232843;
+  --sidebar-accent-foreground: #e3e7f1;
+  --sidebar-border: rgb(168 178 214 / 16%);
+}
+/* Calmer day theme and the Sanad ink colour (ui-54). Delete this block to go back to the old day colours. */
+:root {
+  --background: #eceff5;
+  --foreground: #1b2040;
+  --card: #f6f7fb;
+  --card-foreground: #1b2040;
+  --popover: #f6f7fb;
+  --popover-foreground: #1b2040;
+  --secondary: #e2e7f0;
+  --muted: #e2e7f0;
+  --muted-foreground: #5d668a;
+  --accent: #e2e7f0;
+  --border: #d3dae7;
+  --input: #d3dae7;
+  --sidebar: #f1f3f8;
+  --sidebar-accent: #e1e6f0;
+  --sidebar-border: #d3dae7;
+  /* The wordmark font for the side menu; the chat header overwrites this with the loaded font at runtime. */
+  --font-sanad: 'Reem Kufi', 'Noto Kufi Arabic', ui-sans-serif, system-ui, sans-serif;
+  --sanad-ink: #0a6a9a;
+}
+
+.dark {
+  --sanad-ink: #29a9e1;
 }

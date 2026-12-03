@@ -46,7 +46,7 @@ export const QuickMeasurementCard = memo(function QuickMeasurementCard({
           <div className="truncate font-medium text-xs leading-tight">{report.title}</div>
           <div className="text-[10px] text-muted-foreground leading-tight">{report.kindLabel}</div>
         </div>
-        <span className="ml-auto shrink-0 rounded-full bg-muted px-2 py-0.5 font-medium text-[10px] text-muted-foreground">
+        <span className="ms-auto shrink-0 rounded-full bg-muted px-2 py-0.5 font-medium text-[10px] text-muted-foreground">
           {pinned ? 'Pinned' : 'Live lens'}
         </span>
       </div>
@@ -67,7 +67,7 @@ export const QuickMeasurementCard = memo(function QuickMeasurementCard({
 
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-border/60 border-t px-3 py-1.5 text-[10px] text-muted-foreground leading-tight">
         {report.note ? <span className="min-w-48 flex-1">{report.note}</span> : <span />}
-        <span className="ml-auto shrink-0 text-foreground/70">
+        <span className="ms-auto shrink-0 text-foreground/70">
           {pinned ? 'Click another surface to replace' : 'Click surface to pin'}
         </span>
       </div>

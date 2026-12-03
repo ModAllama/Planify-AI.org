@@ -1,0 +1,373 @@
+diff --git a/apps/editor/app/api/agent/design/route.ts b/apps/editor/app/api/agent/design/route.ts
+--- a/apps/editor/app/api/agent/design/route.ts
++++ b/apps/editor/app/api/agent/design/route.ts
+@@ -4,3 +4,3 @@ import { getAgentStore } from '@/lib/agent-store-server'
+ import type { StepLlm } from '@/lib/design-agent'
+-import { chatWithFallback, readAgentLlmConfig, withModelOverride } from '@/lib/llm'
++import { chatWithFallback, readAgentLlmConfig, safeFallbacks, withModelOverride } from '@/lib/llm'
+ 
+@@ -45,2 +45,4 @@ export async function POST(request: Request) {
+       if (routed) order = [routed, ...order.filter((m) => m !== routed)]
++      // Safe default: behind every model there are the Groq/Gemini models (when their keys are set).
++      order = [...order, ...safeFallbacks().filter((m) => !order.includes(m))]
+       const shift = order.length > 0 ? (options?.rotate ?? 0) % order.length : 0
+diff --git a/apps/editor/app/api/agent/status/route.ts b/apps/editor/app/api/agent/status/route.ts
+--- a/apps/editor/app/api/agent/status/route.ts
++++ b/apps/editor/app/api/agent/status/route.ts
+@@ -1,2 +1,2 @@
+-import { describeLlm, MODEL_SUGGESTIONS, readAgentLlmConfig, readLlmConfig } from '@/lib/llm'
++import { describeLlm, MODEL_SUGGESTIONS, pickerModels, readAgentLlmConfig, readLlmConfig } from '@/lib/llm'
+ 
+@@ -25,5 +25,7 @@ export function GET() {
+   const provider = chatConfig.providerName
+-  const models = provider
+-    ? (MODEL_SUGGESTIONS[provider] ?? [chat.model, ...chat.fallbackModels].filter((m): m is string => m !== null))
+-    : [chat.model, ...chat.fallbackModels].filter((m): m is string => m !== null)
++  const models = pickerModels(
++    provider
++      ? (MODEL_SUGGESTIONS[provider] ?? [chat.model, ...chat.fallbackModels].filter((m): m is string => m !== null))
++      : [chat.model, ...chat.fallbackModels].filter((m): m is string => m !== null),
++  )
+   return Response.json(
+diff --git a/apps/editor/lib/agent-design.ts b/apps/editor/lib/agent-design.ts
+--- a/apps/editor/lib/agent-design.ts
++++ b/apps/editor/lib/agent-design.ts
+@@ -5,3 +5,3 @@ import { runStep, type StepLlm } from './design-agent'
+ import { lotFromText } from './design-brief'
+-import { BEST_EFFORT, newRun, type RunState, salvage } from './design-state'
++import { BEST_EFFORT, CODE_BUILT, newRun, type RunState, salvage } from './design-state'
+ 
+@@ -72,6 +72,7 @@ export function finalText(state: RunState, which: 'ground' | 'upper' = 'ground')
+   }
+-  const best = state.failure === BEST_EFFORT
++  const built = state.failure === CODE_BUILT
++  const best = state.failure === BEST_EFFORT || built
+   const head = ar
+-    ? `\u0645\u062e\u0637\u0637 \u0645\u0642\u062a\u0631\u062d \u0645\u0646 \u0645\u0633\u0627\u0639\u062f \u0627\u0644\u062a\u0635\u0645\u064a\u0645 (\u0645\u0639\u0627\u064a\u0646\u0629 \u0641\u0642\u0637). \u0627\u0644\u0646\u062a\u064a\u062c\u0629 ${state.lastCheck?.score ?? '?'}/100${best ? ' \u0645\u0639 \u0645\u0644\u0627\u062d\u0638\u0627\u062a \u064a\u0645\u0643\u0646 \u062a\u062d\u0633\u064a\u0646\u0647\u0627' : ''}.`
+-    : `Proposed layout from the design agent (preview only). Check score ${state.lastCheck?.score ?? '?'}/100${best ? ' (best effort, some points can be improved)' : ''}.`
++    ? `\u0645\u062e\u0637\u0637 \u0645\u0642\u062a\u0631\u062d \u0645\u0646 \u0645\u0633\u0627\u0639\u062f \u0627\u0644\u062a\u0635\u0645\u064a\u0645 (\u0645\u0639\u0627\u064a\u0646\u0629 \u0641\u0642\u0637). \u0627\u0644\u0646\u062a\u064a\u062c\u0629 ${state.lastCheck?.score ?? '?'}/100${best ? ' \u0645\u0639 \u0645\u0644\u0627\u062d\u0638\u0627\u062a \u064a\u0645\u0643\u0646 \u062a\u062d\u0633\u064a\u0646\u0647\u0627' : ''}.${built ? ' \u0647\u0630\u0627 \u0645\u062e\u0637\u0637 \u0623\u0648\u0644\u064a \u0631\u0633\u0645\u0647 \u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062c \u0645\u0646 \u0645\u0639\u0644\u0648\u0645\u0627\u062a\u0643 \u0644\u0623\u0646 \u0633\u0646\u062f \u0644\u0645 \u064a\u0631\u062f.' : ''}`
++    : `Proposed layout from the design agent (preview only). Check score ${state.lastCheck?.score ?? '?'}/100${best ? ' (best effort, some points can be improved)' : ''}.${built ? ' Starting plan drawn by the code from your brief because the model did not answer.' : ''}`
+   const floorTag = state.upperPlan ? (ar ? ' (\u0627\u0644\u062f\u0648\u0631 \u0627\u0644\u0623\u0631\u0636\u064a)' : ' (GROUND floor, the upper floor is in the next message)') : ''
+diff --git a/apps/editor/lib/design-agent.ts b/apps/editor/lib/design-agent.ts
+--- a/apps/editor/lib/design-agent.ts
++++ b/apps/editor/lib/design-agent.ts
+@@ -304,3 +304,3 @@ export type StepLlm = (
+ 
+-export const NO_MODEL_LIMIT = 5
++export const NO_MODEL_LIMIT = 3
+ export const MAX_BATCH = 5
+diff --git a/apps/editor/lib/design-solver.ts b/apps/editor/lib/design-solver.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-solver.ts
+@@ -0,0 +1,160 @@
++import { MAX_ROOM_AREA, MIN_ROOM_AREA } from './agent-plan'
++import { countFacts, featureFacts } from './design-brief'
++import type { Kind } from './design-rules'
++import type { Placed, ProgramRoom } from './design-state'
++
++// Agent development 48: the geometry solver. The model (or the user's brief) decides WHICH rooms exist
++// and how big they should be; this code decides every coordinate, so rooms never overlap and always fit.
++// Layout: a public band (entrance, majlis, dining, kitchen...) along the front, a hall spine across the
++// middle that touches every room, and a private band (bedroom + bath pairs) at the back.
++
++export type Box = { x0: number; z0: number; x1: number; z1: number }
++
++const GRID = 0.05
++const snap = (v: number) => Math.round(v / GRID) * GRID
++const r2 = (v: number) => Number(v.toFixed(2))
++const MIN_SIDE = 1.4
++const MAX_SIDE = 16
++const MIN_ROW_W = 1.9
++
++/** Public rooms go on the front band, in this order (kitchen next to dining, entrance next to majlis). */
++const PUBLIC_ORDER: Kind[] = ['entrance', 'majlis', 'living', 'dining', 'kitchen', 'laundry', 'store', 'stair', 'other']
++
++/** One row of rooms across a band: widths follow the targets, each at least minW, and the row is filled exactly. */
++function fillRow(rooms: ProgramRoom[], x0: number, width: number, z: number, depth: number, out: Record<string, Placed>) {
++  const minW = Math.max(MIN_SIDE, (MIN_ROOM_AREA + 0.2) / depth)
++  const total = rooms.reduce((s, r) => s + r.target, 0)
++  let w = rooms.map((r) => Math.max(minW, (width * r.target) / total))
++  // Re-balance after the minimum was applied.
++  for (let i = 0; i < 4; i++) {
++    const sum = w.reduce((a, b) => a + b, 0)
++    const free = w.map((v, k) => (v > minW + 0.001 ? k : -1)).filter((k) => k >= 0)
++    if (Math.abs(sum - width) < 0.001 || free.length === 0) break
++    const extra = (sum - width) / free.length
++    w = w.map((v, k) => (free.includes(k) ? Math.max(minW, v - extra) : v))
++  }
++  let x = x0
++  rooms.forEach((room, k) => {
++    const last = k === rooms.length - 1
++    const wk = last ? r2(x0 + width - x) : r2(snap(w[k] as number))
++    out[room.name] = { x: r2(x), z: r2(z), w: wk, d: r2(depth) }
++    x += wk
++  })
++}
++
++/** Splits rooms into rows so that every room in a row can be at least its minimum width. */
++function rowsFor(rooms: ProgramRoom[], width: number, depth: number): ProgramRoom[][] {
++  const minW = Math.max(MIN_ROW_W, (MIN_ROOM_AREA + 0.2) / depth)
++  const perRow = Math.max(1, Math.floor(width / minW))
++  const rows: ProgramRoom[][] = []
++  const rowCount = Math.ceil(rooms.length / perRow)
++  const size = Math.ceil(rooms.length / rowCount)
++  for (let i = 0; i < rooms.length; i += size) rows.push(rooms.slice(i, i + size))
++  return rows
++}
++
++/** Orders private rooms bedroom, bath, bedroom, bath so each bedroom touches a bath. */
++function privateOrder(rooms: ProgramRoom[]): ProgramRoom[] {
++  const beds = rooms.filter((r) => r.kind === 'bed')
++  const baths = rooms.filter((r) => r.kind === 'bath')
++  const rest = rooms.filter((r) => r.kind !== 'bed' && r.kind !== 'bath')
++  const out: ProgramRoom[] = []
++  const n = Math.max(beds.length, baths.length)
++  for (let i = 0; i < n; i++) {
++    if (beds[i]) out.push(beds[i] as ProgramRoom)
++    if (baths[i]) out.push(baths[i] as ProgramRoom)
++  }
++  return [...out, ...rest]
++}
++
++/** Places the whole program inside the box. Returns the rectangles (no overlaps, inside the box) or null when it cannot. */
++export function solveLayout(box: Box, program: ProgramRoom[]): Record<string, Placed> | null {
++  const W = Math.min(MAX_SIDE, box.x1 - box.x0)
++  const D = box.z1 - box.z0
++  if (program.length === 0 || W < MIN_SIDE * 2 || D < MIN_SIDE * 2) return null
++  const hall = program.find((r) => r.kind === 'hall')
++  const rooms = program.filter((r) => r !== hall)
++  const priv = privateOrder(rooms.filter((r) => r.kind === 'bed' || r.kind === 'bath'))
++  const pub = rooms
++    .filter((r) => r.kind !== 'bed' && r.kind !== 'bath')
++    .sort((a, b) => PUBLIC_ORDER.indexOf(a.kind) - PUBLIC_ORDER.indexOf(b.kind))
++  const out: Record<string, Placed> = {}
++  const hallDepth = priv.length > 0 && pub.length > 0 ? Math.min(2, Math.max(1.4, (hall?.target ?? 10) / W)) : 0
++  const sumPub = pub.reduce((s, r) => s + r.target, 0)
++  const sumPriv = priv.reduce((s, r) => s + r.target, 0)
++  // Use only as much depth as the targets need; if the box is too small, everything shrinks together.
++  const wantDepth = (sumPub + sumPriv) / W + hallDepth
++  const depth = Math.min(D, Math.max(wantDepth, MIN_SIDE * 2))
++  const bands = (priv.length > 0 ? 1 : 0) + (pub.length > 0 ? 1 : 0)
++  if (bands === 0) return null
++  const room = depth - hallDepth
++  const dPub = pub.length > 0 ? (priv.length > 0 ? (room * sumPub) / (sumPub + sumPriv) : room) : 0
++  const dPriv = priv.length > 0 ? room - dPub : 0
++  let z = box.z0
++  const place = (list: ProgramRoom[], d: number) => {
++    const rows = rowsFor(list, W, d)
++    const rd = d / rows.length
++    rows.forEach((row) => {
++      fillRow(row, box.x0, W, snap(z), r2(snap(rd)), out)
++      z += snap(rd)
++    })
++  }
++  if (pub.length > 0) {
++    place(pub, snap(dPub))
++  }
++  if (hall && hallDepth > 0) {
++    out[hall.name] = { x: r2(box.x0), z: r2(snap(z)), w: r2(W), d: r2(hallDepth) }
++    z += hallDepth
++  } else if (hall) {
++    // No bands to connect: the hall becomes a strip at the end.
++    out[hall.name] = { x: r2(box.x0), z: r2(snap(z)), w: r2(W), d: r2(Math.max(MIN_SIDE, 1.5)) }
++    z += 1.5
++  }
++  if (priv.length > 0) {
++    place(priv, snap(dPriv))
++  }
++  // Safety net: inside the box, area limits, no overlap. A failed check means "cannot".
++  const names = Object.keys(out)
++  for (const n of names) {
++    const p = out[n] as Placed
++    if (p.x < box.x0 - 0.01 || p.z < box.z0 - 0.01 || p.x + p.w > box.x1 + 0.01 || p.z + p.d > box.z1 + 0.01) return null
++    if (p.w < MIN_SIDE - 0.01 || p.d < MIN_SIDE - 0.01) return null
++    if (p.w * p.d < MIN_ROOM_AREA || p.w * p.d > MAX_ROOM_AREA) return null
++  }
++  for (let i = 0; i < names.length; i++) {
++    for (let j = i + 1; j < names.length; j++) {
++      const a = out[names[i] as string] as Placed
++      const b = out[names[j] as string] as Placed
++      if (a.x < b.x + b.w - 0.01 && b.x < a.x + a.w - 0.01 && a.z < b.z + b.d - 0.01 && b.z < a.z + a.d - 0.01) return null
++    }
++  }
++  return out
++}
++
++/** A normal Saudi villa programme from the stated facts (bedrooms, bathrooms, features), scaled to the box. */
++export function defaultProgram(opts: { message: string; answers: string[]; box: Box; ar: boolean }): ProgramRoom[] {
++  const texts = [opts.message, ...opts.answers]
++  const counts = countFacts(texts)
++  const feats = featureFacts(texts)
++  const beds = Math.min(6, Math.max(1, counts.bedrooms ?? 3))
++  const baths = Math.min(beds + 1, Math.max(1, counts.bathrooms ?? Math.max(2, beds)))
++  const noMajlis = feats.refused.some((f) => /majlis|\u0645\u062c\u0644\u0633/i.test(f))
++  const n = (en: string, ar: string) => (opts.ar ? ar : en)
++  const list: ProgramRoom[] = [
++    { name: n('Hall', '\u0645\u0645\u0631'), kind: 'hall', target: r2(1.6 * Math.min(16, opts.box.x1 - opts.box.x0)) },
++    { name: n('Entrance', '\u0645\u062f\u062e\u0644'), kind: 'entrance', target: 6 },
++  ]
++  if (!noMajlis) list.push({ name: n('Majlis', '\u0645\u062c\u0644\u0633'), kind: 'majlis', target: 26 })
++  list.push({ name: n('Dining', '\u063a\u0631\u0641\u0629 \u0637\u0639\u0627\u0645'), kind: 'dining', target: 16 })
++  list.push({ name: n('Kitchen', '\u0645\u0637\u0628\u062e'), kind: 'kitchen', target: 14 })
++  for (let i = 1; i <= beds; i++) {
++    list.push({ name: i === 1 ? n('Master bedroom', '\u063a\u0631\u0641\u0629 \u0646\u0648\u0645 \u0631\u0626\u064a\u0633\u064a\u0629') : n(`Bedroom ${i}`, `\u063a\u0631\u0641\u0629 \u0646\u0648\u0645 ${i}`), kind: 'bed', target: i === 1 ? 20 : 15 })
++  }
++  for (let i = 1; i <= baths; i++) list.push({ name: n(`Bath ${i}`, `\u062d\u0645\u0627\u0645 ${i}`), kind: 'bath', target: i === 1 ? 6 : 5 })
++  // Scale to the box: about 80 percent of it is rooms.
++  const boxArea = (opts.box.x1 - opts.box.x0) * (opts.box.z1 - opts.box.z0)
++  const base = list.reduce((s, r) => s + r.target, 0)
++  const k = Math.min(1.5, Math.max(0.5, (Math.min(16, opts.box.x1 - opts.box.x0) * (opts.box.z1 - opts.box.z0) * 0.8) / base))
++  void boxArea
++  return list.map((r) => (r.kind === 'hall' ? r : { ...r, target: r2(Math.max(MIN_ROOM_AREA + 0.5, r.target * k)) }))
++}
+diff --git a/apps/editor/lib/design-state.ts b/apps/editor/lib/design-state.ts
+--- a/apps/editor/lib/design-state.ts
++++ b/apps/editor/lib/design-state.ts
+@@ -3,2 +3,4 @@ import { MAX_ROOM_AREA, MIN_ROOM_AREA, type Plan, validatePlan } from './agent-p
+ import { type AuditResult, auditPlan, auditText } from './design-audit'
++import { countFacts, featureFacts } from './design-brief'
++import { defaultProgram, solveLayout } from './design-solver'
+ import { checkDesign, type Kind, MIN_SHARED, sharedWall } from './design-rules'
+@@ -831,2 +833,4 @@ export function knowledgeCalls(state: RunState): number {
+ export const BEST_EFFORT = 'best-effort'
++/** The plan was drawn by the code solver because the model did not deliver a layout. */
++export const CODE_BUILT = 'code-built'
+ 
+@@ -837,4 +841,26 @@ export const BEST_EFFORT = 'best-effort'
+ export function salvage(input: RunState): RunState {
+-  if (input.status === 'done' || !input.program || input.program.length === 0) return input
++  if (input.status === 'done') return input
+   let state: RunState = { ...input, placed: { ...input.placed } }
++  const upperFloor = state.floors === 2 && state.floor === 1
++  let built = false
++  // No programme yet (the model never answered): the code writes a normal programme from the stated facts.
++  if ((!state.program || state.program.length === 0) && !upperFloor && (state.floor ?? 0) === 0) {
++    const texts = [state.message, ...(state.qa ?? []).map((x) => x.a)]
++    const counts = countFacts(texts)
++    const feats = featureFacts(texts)
++    const program = defaultProgram({ message: state.message, answers: (state.qa ?? []).map((x) => x.a), box: boxOf(state), ar: state.ar })
++    const beds = program.filter((r) => r.kind === 'bed').length
++    const baths = program.filter((r) => r.kind === 'bath').length
++    state = { ...state, program, pairs: [], brief: state.brief ?? { bedrooms: counts.bedrooms ?? beds, bathrooms: counts.bathrooms ?? baths, features: feats.wanted, notes: '', floors: 1 }, floors: 1 }
++    built = true
++  }
++  if (!state.program || state.program.length === 0) return input
++  // Nothing placed yet: the geometry solver places the whole programme (no overlaps, inside the box).
++  if (Object.keys(state.placed).length === 0 && !upperFloor) {
++    const solved = solveLayout(boxOf(state), state.program)
++    if (solved) {
++      state = { ...state, placed: solved }
++      built = true
++    }
++  }
+   for (const room of state.program ?? []) {
+@@ -872,3 +898,3 @@ export function salvage(input: RunState): RunState {
+     status: 'done',
+-    failure: BEST_EFFORT,
++    failure: built ? CODE_BUILT : BEST_EFFORT,
+     lastCheck,
+diff --git a/apps/editor/lib/llm.ts b/apps/editor/lib/llm.ts
+--- a/apps/editor/lib/llm.ts
++++ b/apps/editor/lib/llm.ts
+@@ -36,2 +36,40 @@ export const MODEL_SUGGESTIONS: Record<string, string[]> = {
+ 
++/**
++ * Provider-qualified model ids ("groq:llama-3.3-70b-versatile", "gemini:gemini-2.5-flash",
++ * "openrouter:google/gemma-4-31b-it:free") send that one model to its own endpoint with its own key
++ * (GROQ_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY), so one picker can mix providers.
++ * An id without a prefix uses the configured endpoint, exactly as before.
++ */
++const PROVIDER_PREFIX = /^(groq|gemini|openrouter):(.+)$/i
++
++export function resolveEndpoint(
++  config: { baseUrl: string; apiKey: string | null },
++  model: string,
++  env: Record<string, string | undefined> = process.env,
++): { baseUrl: string; apiKey: string | null; model: string; provider: string | null } {
++  const m = PROVIDER_PREFIX.exec(model)
++  if (!m) return { baseUrl: config.baseUrl, apiKey: config.apiKey, model, provider: null }
++  const provider = (m[1] as string).toLowerCase()
++  const preset = LLM_PRESETS[provider]
++  if (!preset) return { baseUrl: config.baseUrl, apiKey: config.apiKey, model, provider: null }
++  const own = env[preset.keyEnv]?.trim() || null
++  return { baseUrl: preset.baseUrl, apiKey: own ?? (provider === 'openrouter' ? config.apiKey : null), model: m[2] as string, provider }
++}
++
++/** The picker list: the active provider's free shortlist, plus Groq and Gemini when their keys are set. */
++export function pickerModels(base: string[], env: Record<string, string | undefined> = process.env): string[] {
++  const extra: string[] = []
++  if (env.GROQ_API_KEY?.trim()) extra.push(...(MODEL_SUGGESTIONS.groq ?? []).map((m) => `groq:${m}`))
++  if (env.GEMINI_API_KEY?.trim()) extra.push(...(MODEL_SUGGESTIONS.gemini ?? []).map((m) => `gemini:${m}`))
++  return [...base, ...extra].filter((m, i, all) => all.indexOf(m) === i)
++}
++
++/** Models to try behind the picked one: Groq first (fast, free tier), when its key is set. */
++export function safeFallbacks(env: Record<string, string | undefined> = process.env): string[] {
++  const list: string[] = []
++  if (env.GROQ_API_KEY?.trim()) list.push('groq:llama-3.3-70b-versatile', 'groq:llama-3.1-8b-instant')
++  if (env.GEMINI_API_KEY?.trim()) list.push('gemini:gemini-2.5-flash')
++  return list
++}
++
+ type Env = Record<string, string | undefined>
+@@ -257,8 +295,14 @@ async function askOnce(
+   const started = Date.now()
++  const ep = resolveEndpoint(config, model)
++  if (!ep.apiKey) {
++    return { reply: '', attempt: { model, ok: false, status: null, reason: 'auth', latencyMs: 0, detail: `No API key for ${ep.provider ?? 'this model'}` } }
++  }
++  const sendJson = ep.provider === null ? jsonModels().includes('*') || jsonModels().includes(model) : ep.provider !== 'openrouter' || jsonModels().includes(ep.model)
++  const reasoning = ep.provider === null || ep.provider === 'openrouter' ? reasoningField() : null
+   try {
+-    const response = await fetchImpl(`${config.baseUrl}/chat/completions`, {
++    const response = await fetchImpl(`${ep.baseUrl}/chat/completions`, {
+       method: 'POST',
+-      headers: { 'content-type': 'application/json', authorization: `Bearer ${config.apiKey}` },
++      headers: { 'content-type': 'application/json', authorization: `Bearer ${ep.apiKey}` },
+       body: JSON.stringify({
+-        model,
++        model: ep.model,
+         max_tokens: maxTokens,
+@@ -266,4 +310,4 @@ async function askOnce(
+         // plain = a second try without the optional fields, for a model that rejects them (HTTP 400).
+-        ...(!plain && reasoningField() ? { reasoning: reasoningField() } : {}),
+-        ...(!plain && wantJson && (jsonModels().includes('*') || jsonModels().includes(model)) ? { response_format: { type: 'json_object' } } : {}),
++        ...(!plain && reasoning ? { reasoning } : {}),
++        ...(!plain && wantJson && sendJson ? { response_format: { type: 'json_object' } } : {}),
+         ...extraBody,
+@@ -283,3 +327,3 @@ async function askOnce(
+           latencyMs,
+-          detail: scrub(text, config.apiKey),
++          detail: scrub(text, ep.apiKey),
+         },
+@@ -348,3 +392,3 @@ async function askOnce(
+         latencyMs: Date.now() - started,
+-        detail: scrub(message, config.apiKey),
++        detail: scrub(message, ep.apiKey),
+       },
+@@ -381,3 +425,3 @@ export async function chatWithFallback(
+   const models = [config.model, ...config.fallbackModels].filter((m): m is string => m !== null)
+-  if (!config.apiKey || models.length === 0 || config.baseUrlError) {
++  if (!(config.apiKey || models.some((m) => resolveEndpoint(config, m).apiKey)) || models.length === 0 || config.baseUrlError) {
+     return { ok: false, error: 'LLM is not configured', attempts }
+@@ -385,3 +429,6 @@ export async function chatWithFallback(
+   const deadline = Date.now() + (options.totalMs ?? Number.POSITIVE_INFINITY)
++  // A rejected key ends only the models that use that endpoint, so Groq can still answer behind a bad OpenRouter key.
++  const badEndpoints = new Set<string>()
+   for (const [index, model] of models.entries()) {
++    if (badEndpoints.has(resolveEndpoint(config, model).baseUrl)) continue
+     // One retry on the same model for a busy or empty answer, then the next model.
+@@ -405,3 +452,4 @@ export async function chatWithFallback(
+       let first = await ask(false)
+-      const sentExtras = reasoningField() !== null || (options.json === true && (jsonModels().includes('*') || jsonModels().includes(model)))
++      const epNow = resolveEndpoint(config, model)
++      const sentExtras = (epNow.provider === null || epNow.provider === 'openrouter' ? reasoningField() !== null : false) || (options.json === true && (epNow.provider === null ? jsonModels().includes('*') || jsonModels().includes(model) : epNow.provider !== 'openrouter' || jsonModels().includes(epNow.model)))
+       if (first.attempt.status === 400 && sentExtras) first = await ask(true)
+@@ -416,3 +464,5 @@ export async function chatWithFallback(
+       if (attempt.reason === 'auth') {
+-        return { ok: false, error: 'The API key was rejected (401/403)', attempts }
++        badEndpoints.add(epNow.baseUrl)
++        if (models.every((m) => badEndpoints.has(resolveEndpoint(config, m).baseUrl))) return { ok: false, error: 'The API key was rejected (401/403)', attempts }
++        break
+       }

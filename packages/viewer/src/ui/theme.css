@@ -337,3 +337,26 @@
       100% 100%;
   }
 }
+
+/* Planify loader (SceneLoader): the mark's dots light up one after another. */
+@keyframes planify-dot {
+  0%,
+  100% {
+    opacity: 0.2;
+    transform: scale(0.7);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.planify-dot {
+  animation: planify-dot 1.4s ease-in-out infinite;
+  opacity: 0.2;
+}
+@media (prefers-reduced-motion: reduce) {
+  .planify-dot {
+    animation: none;
+    opacity: 1;
+  }
+}

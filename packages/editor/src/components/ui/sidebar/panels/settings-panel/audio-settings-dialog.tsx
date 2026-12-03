@@ -9,7 +9,7 @@ import {
   DialogTrigger,
 } from '../../../../../components/ui/primitives/dialog'
 import { Slider } from '../../../../../components/ui/slider'
-import { useAudioSettings as useAudio } from '@pascal-app/viewer/sfx'
+import { setSoundPack, useAudioSettings as useAudio, useSoundPack } from '@pascal-app/viewer/sfx'
 
 export function AudioSettingsDialog() {
   const {
@@ -22,6 +22,7 @@ export function AudioSettingsDialog() {
     setRadioVolume,
     toggleMute,
   } = useAudio()
+  const pack = useSoundPack()
 
   return (
     <Dialog>
@@ -79,6 +80,25 @@ export function AudioSettingsDialog() {
               step={1}
               value={[sfxVolume]}
             />
+          </div>
+
+          {/* Sound style */}
+          <div className="space-y-2">
+            <label className="font-medium text-sm">Sound style</label>
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                onClick={() => setSoundPack('soft')}
+                variant={pack === 'soft' ? 'default' : 'outline'}
+              >
+                Soft
+              </Button>
+              <Button
+                onClick={() => setSoundPack('classic')}
+                variant={pack === 'classic' ? 'default' : 'outline'}
+              >
+                Classic
+              </Button>
+            </div>
           </div>
 
           {/* Mute Toggle */}

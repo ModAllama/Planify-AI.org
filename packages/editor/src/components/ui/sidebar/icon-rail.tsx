@@ -92,7 +92,7 @@ export function IconRail({
   return (
     <div
       className={cn(
-        'flex h-full w-11 flex-col items-center gap-1 border-border/50 border-r py-2',
+        'flex h-full w-11 flex-col items-center gap-1 border-border/50 border-e py-2',
         className,
       )}
     >

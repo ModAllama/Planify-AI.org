@@ -297,7 +297,7 @@ export function FloorSection({
           </g>
         ))}
       </svg>
-      <figcaption className="text-right text-[10px] text-muted-foreground/70">
+      <figcaption className="text-end text-[10px] text-muted-foreground/70">
         {i18n._({ id: 'editor.panels.floorFoundationPanel.notToScale', message: 'Not to scale' })}
       </figcaption>
     </figure>

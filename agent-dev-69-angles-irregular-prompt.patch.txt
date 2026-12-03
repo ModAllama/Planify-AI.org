@@ -1,0 +1,158 @@
+diff --git a/apps/editor/lib/design-angles.selftest.ts b/apps/editor/lib/design-angles.selftest.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-angles.selftest.ts
+@@ -0,0 +1,35 @@
++// Self-test for the 45 degree default, the irregular-plot skill and the all-tools system prompt (agent-dev-69).
++import { checkGeometry, MIN_ANGLE_DEG, minAngleFromEnv, type Pt } from './geometry-check'
++import { enterWithBrief, newState, systemFor, type Ctx } from './design-tools'
++import { loadSkillText } from './design-skills'
++
++declare const process: { exit: (code: number) => void; env: Record<string, string | undefined> }
++let failed = 0
++const check = (name: string, ok: boolean, extra = '') => {
++  if (!ok) failed++
++  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`)
++}
++check('default minimum angle is 45', MIN_ANGLE_DEG === 45 && minAngleFromEnv() === 45)
++const sharp: Pt[] = [[0, 0], [10, 0], [10, 2]]
++const r1 = checkGeometry([{ id: 'a', polygon: sharp }], { minAngleDeg: minAngleFromEnv() })
++check('a 11 degree tip is reported', r1.errors.some((e) => e.code === 'sharp_angle' && e.rooms[0] === 'a'))
++const slanted: Pt[] = [[0, 0], [10, 0], [8, 6], [0, 6]]
++check('a slanted wall is fine (no right angle needed)', !checkGeometry([{ id: 'b', polygon: slanted }], { minAngleDeg: minAngleFromEnv() }).errors.some((e) => e.code === 'sharp_angle'))
++process.env.NEXT_PUBLIC_PLANIFY_MIN_ANGLE = '0'
++check('env 0 turns it off', minAngleFromEnv() === 0)
++process.env.NEXT_PUBLIC_PLANIFY_MIN_ANGLE = '30'
++check('env 30 changes it', minAngleFromEnv() === 30)
++delete process.env.NEXT_PUBLIC_PLANIFY_MIN_ANGLE
++
++const mk = (buildable: Pt[]): Ctx => ({ site: { buildable, frontEdge: 0 }, ask: async () => 'x', loadSkill: loadSkillText, render: () => {} })
++const angled = mk([[0, 0], [20, 0], [16, 25], [0, 22]])
++const st = newState()
++enterWithBrief(st, angled, { type: 'villa', rooms: ['living'] })
++check('an angled plot loads the irregular skill with the villa skill', !!st.skill && /IRREGULAR PLOT SKILL/.test(st.skill.text) && /VILLA SKILL/.test(st.skill.text))
++const st2 = newState()
++enterWithBrief(st2, mk([[0, 0], [10, 0], [10, 10], [0, 10]]), { type: 'villa', rooms: ['living'] })
++check('a rectangle does not', !!st2.skill && !/IRREGULAR/.test(st2.skill.text))
++const sys = systemFor(st)
++check('system prompt lists every level tool, the skills and the references', ['ask_user_question', 'set_zones', 'propose_rooms', 'propose_coordinates', 'submit_dimensions', 'render_plan', 'list_references', 'load_reference', 'irregular', 'apartment'].every((x) => sys.includes(x)))
++console.log(failed ? `${failed} FAILED` : 'ALL PASSED')
++process.exit(failed ? 1 : 0)
+diff --git a/apps/editor/lib/design-layout.ts b/apps/editor/lib/design-layout.ts
+--- a/apps/editor/lib/design-layout.ts
++++ b/apps/editor/lib/design-layout.ts
+@@ -27,3 +27,3 @@ const poly = (p: Pt[]) => p.reduce((s, q, i) => s + (q[0] * p[(i + 1) % p.length
+ /** true when the buildable area is a plain rectangle (only then the outer-wall test is reliable) */
+-const isRect = (b: Pt[]) => {
++export const isRect = (b: Pt[]) => {
+   const bb = box(b)
+diff --git a/apps/editor/lib/design-skill-irregular.ts b/apps/editor/lib/design-skill-irregular.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-skill-irregular.ts
+@@ -0,0 +1,14 @@
++// Sanad skill: irregular plots (agent-dev-69). Plain text, edit freely. Added to the villa or apartment skill when the plot is not a plain rectangle.
++// Convention and method only. The numbers named here are defaults that the user can change. No building-code numbers.
++
++export const IRREGULAR_SKILL = `IRREGULAR PLOT SKILL (angled or non-rectangular plot)
++
++- Rooms do not have to be rectangles. A room may have a slanted wall where the plot edge is slanted. Right angles are only needed where nothing forces another shape.
++- Follow the plot edge: put the rooms that need light and the street (majlis, living) along the long or street-side edges. Walls inside may stay straight and square to each other.
++- Every corner of a room is at least 45 degrees (a default, the checker reports the corner). Do not push a room into a sharp tip of the plot.
++- Fill odd corners and sharp tips with rooms that do not mind a strange shape: a hall, a store, a stair hall, a bathroom or a garden. Leaving a small gap along a slanted edge is fine when the checker allows it.
++- Keep the plan simple: one or two slanted walls are enough. Shared walls between rooms still use identical corner numbers.
++- Use the coordinates the plot gives you. Never assume the plot is a rectangle; read the corner points and the front edge from get_site.
++- Check with check_geometry before you submit. Fix what it names. If a level cannot work, use go_back once.
++- References may contain angled plots. Look at the closest one for how a shape was divided, and never copy it.
++`
+diff --git a/apps/editor/lib/design-skill-villa.ts b/apps/editor/lib/design-skill-villa.ts
+--- a/apps/editor/lib/design-skill-villa.ts
++++ b/apps/editor/lib/design-skill-villa.ts
+@@ -25,3 +25,3 @@ SAUDI CONVENTIONS (soft guidance: aim for them, the user can edit afterwards, no
+ - Twin villas (متماثل): design ONE villa on its half. Code mirrors it. Put the stair hall and the shared wall side in mind.
+-- Reference plans exist: list_references then load_reference in the zones level. Use them only to see proportion and room order. Never copy them.
++- Reference plans exist: at the zones level call list_references, then load_reference for the one closest to the request (plot shape, number of rooms, twin or single). Follow it freely for proportion, room order and adjacency. Never copy it and never treat its numbers as rules.
+ - Use a hall or corridor only as wide as needed. Rooms that open directly onto each other are fine where it makes sense.
+diff --git a/apps/editor/lib/design-skills.selftest.ts b/apps/editor/lib/design-skills.selftest.ts
+--- a/apps/editor/lib/design-skills.selftest.ts
++++ b/apps/editor/lib/design-skills.selftest.ts
+@@ -22,2 +22,5 @@ for (const n of SKILL_NAMES) {
+ }
++const irr = loadSkillText('irregular') ?? ''
++check('irregular skill loads, short, no backticks, no code numbers', irr.length > 300 && irr.length < 3000 && !irr.includes('`') && !/\bm2\b|\bcode\s+\d/i.test(irr))
++check('irregular skill names the 45 degree default', /45 degrees/.test(irr))
+ check('unknown skill gives null', loadSkillText('castle') === null)
+diff --git a/apps/editor/lib/design-skills.ts b/apps/editor/lib/design-skills.ts
+--- a/apps/editor/lib/design-skills.ts
++++ b/apps/editor/lib/design-skills.ts
+@@ -2,2 +2,3 @@
+ import { APARTMENT_SKILL } from './design-skill-apartment'
++import { IRREGULAR_SKILL } from './design-skill-irregular'
+ import { VILLA_SKILL } from './design-skill-villa'
+@@ -5,3 +6,3 @@ import { VILLA_SKILL } from './design-skill-villa'
+ export const SKILL_NAMES = ['villa', 'apartment'] as const
+-const SKILLS: Record<string, string> = { villa: VILLA_SKILL, apartment: APARTMENT_SKILL }
++const SKILLS: Record<string, string> = { villa: VILLA_SKILL, apartment: APARTMENT_SKILL, irregular: IRREGULAR_SKILL }
+ 
+diff --git a/apps/editor/lib/design-tools.ts b/apps/editor/lib/design-tools.ts
+--- a/apps/editor/lib/design-tools.ts
++++ b/apps/editor/lib/design-tools.ts
+@@ -6,5 +6,6 @@
+ 
++import { isRect } from './design-layout'
+ import { listReferences, loadReference, referencesEnabled } from './design-references'
+ import type { StepEvent } from './design-activity'
+-import { area, bbox, checkGeometry, type GeoError, geometryReport, type GRoom, intersectionArea, type Pt, repairGeometry, signedArea } from './geometry-check'
++import { area, bbox, checkGeometry, type GeoError, minAngleFromEnv, geometryReport, type GRoom, intersectionArea, type Pt, repairGeometry, signedArea } from './geometry-check'
+ 
+@@ -271,3 +272,3 @@ export const TOOL_SPECS: Record<string, ToolSpec> = {
+   },
+-  load_skill: { name: 'load_skill', description: 'Load the design method and room descriptions for a building type.', parameters: obj({ name: { type: 'string', enum: ['villa', 'apartment'] } }, ['name']) },
++  load_skill: { name: 'load_skill', description: 'Load the design method and room descriptions for a building type (villa, apartment) or the method for an irregular plot (irregular).', parameters: obj({ name: { type: 'string', enum: ['villa', 'apartment', 'irregular'] } }, ['name']) },
+   list_references: { name: 'list_references', description: 'List the reference plans (real villas drawn by hand). Optional: only to see how rooms are usually arranged.', parameters: obj({}) },
+@@ -323,2 +324,9 @@ const LEVEL_PROMPT: Record<Level, string> = {
+ }
++/** everything the agent can use, in one short block (agent-dev-69): tools by level, skills, references */
++const ALL_TOOLS_LINE = [
++  'EVERYTHING YOU CAN USE (the tools offered each turn depend on the level):',
++  ...(['intake', 'zones', 'rooms', 'coords', 'dims'] as const).map((l) => `${l}: ${LEVEL_TOOLS[l].join(', ')}`),
++  'Skills (load_skill): villa, apartment, irregular (angled or non-rectangular plots). References (list_references, load_reference): real plans drawn by hand; look at them first and follow the closest one for proportion, room order and what touches what, but never copy it. Rooms need not be right-angled unless the checker says so. All sizes and rules in the skills are defaults.',
++].join('\n')
++
+ export const systemFor = (st: State): string =>
+@@ -329,2 +337,3 @@ export const systemFor = (st: State): string =>
+       : LEVEL_PROMPT[st.level],
++    ALL_TOOLS_LINE,
+     st.skill ? `SKILL (${st.skill.name}):\n${st.skill.text}` : '',
+@@ -463,3 +472,3 @@ function failRound(st: State, level: Level, cap: Caps) {
+ function geometryJudge(st: State, ctx: Ctx, rooms: GRoom[], grid: boolean) {
+-  const opts = { site: ctx.site.buildable }
++  const opts = { site: ctx.site.buildable, minAngleDeg: minAngleFromEnv() }
+   const first = checkGeometry(rooms, opts)
+@@ -519,3 +528,3 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+       const text = ctx.loadSkill(name)
+-      if (!text) return bad(`unknown skill "${name}". Use villa or apartment.`)
++      if (!text) return bad(`unknown skill "${name}". Use villa, apartment or irregular.`)
+       st.skill = { name, text }
+@@ -730,3 +739,5 @@ const clip = (s: string, n = 6000) => (s.length > n ? s.slice(0, n) + ' ...[cut]
+ export function enterWithBrief(st: State, ctx: Ctx, brief: Brief): void {
+-  const text = ctx.loadSkill(brief.type) ?? ctx.loadSkill('villa')
++  const base = ctx.loadSkill(brief.type) ?? ctx.loadSkill('villa')
++  const irr = !isRect(ctx.site.buildable) ? ctx.loadSkill('irregular') : null
++  const text = base && irr ? `${base}\n\n${irr}` : base
+   st.brief = brief
+diff --git a/apps/editor/lib/geometry-check.ts b/apps/editor/lib/geometry-check.ts
+--- a/apps/editor/lib/geometry-check.ts
++++ b/apps/editor/lib/geometry-check.ts
+@@ -8,2 +8,11 @@ export type Pt = [number, number]
+ export type GRoom = { id: string; kind?: string; polygon: Pt[]; floor?: number }
++/** DEFAULT minimum interior angle of a room corner, in degrees (agent-dev-69). A logical rule, not tied to a building code.
++ *  NEXT_PUBLIC_PLANIFY_MIN_ANGLE changes it; 0 turns it off. Right angles are never required. */
++export const MIN_ANGLE_DEG = 45
++export function minAngleFromEnv(): number {
++  const raw = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.NEXT_PUBLIC_PLANIFY_MIN_ANGLE
++  const n = raw === undefined || raw === '' ? Number.NaN : Number(raw)
++  return Number.isFinite(n) && n >= 0 && n < 90 ? n : MIN_ANGLE_DEG
++}
++
+ export type GeoOpts = {

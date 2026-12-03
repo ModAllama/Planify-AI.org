@@ -1,0 +1,98 @@
+diff --git a/apps/editor/components/sanad-icon.tsx b/apps/editor/components/sanad-icon.tsx
+--- a/apps/editor/components/sanad-icon.tsx
++++ b/apps/editor/components/sanad-icon.tsx
+@@ -1,2 +1,2 @@
+-/** The Sanad icon: an arch (a support, "sanad") over a baseline, with a cyan spark inside. Follows the theme colours. */
++/** The Sanad icon, drawn in the Planify dot-grid style: an arch (a support, "sanad") of cyan dots with a halftone of small dots inside. No text. Follows the theme colours. */
+ export function SanadIcon({ size = 18 }: { size?: number }) {
+@@ -4,6 +4,25 @@ export function SanadIcon({ size = 18 }: { size?: number }) {
+     <svg aria-hidden="true" fill="none" height={size} viewBox="0 0 24 24" width={size}>
+-      <path d="M5 20V11a7 7 0 0 1 14 0v9" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
+-      <path d="M3 20h18" stroke="currentColor" strokeLinecap="round" strokeWidth="1.8" />
+-      <circle cx="12" cy="12.5" fill="var(--sanad-ink, #29a9e1)" r="2.2" />
+-      <path d="M12 8.2v1.2M8.2 12.5h1.2M15.8 12.5h-1.2" stroke="var(--sanad-ink, #29a9e1)" strokeLinecap="round" strokeWidth="1.4" />
++      <circle cx="7.75" cy="3.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="12" cy="3.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="16.25" cy="3.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="3.5" cy="7.75" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="7.75" cy="7.75" fill="currentColor" opacity="0.55" r="1.1" />
++      <circle cx="12" cy="7.75" fill="currentColor" opacity="0.55" r="1.1" />
++      <circle cx="16.25" cy="7.75" fill="currentColor" opacity="0.55" r="1.1" />
++      <circle cx="20.5" cy="7.75" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="3.5" cy="12" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="7.75" cy="12" fill="currentColor" opacity="0.55" r="0.9" />
++      <circle cx="12" cy="12" fill="currentColor" opacity="0.55" r="0.9" />
++      <circle cx="16.25" cy="12" fill="currentColor" opacity="0.55" r="0.9" />
++      <circle cx="20.5" cy="12" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="3.5" cy="16.25" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="7.75" cy="16.25" fill="currentColor" opacity="0.55" r="0.7" />
++      <circle cx="12" cy="16.25" fill="currentColor" opacity="0.55" r="0.7" />
++      <circle cx="16.25" cy="16.25" fill="currentColor" opacity="0.55" r="0.7" />
++      <circle cx="20.5" cy="16.25" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="3.5" cy="20.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="7.75" cy="20.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="12" cy="20.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="16.25" cy="20.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="20.5" cy="20.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
+     </svg>
+diff --git a/packages/editor/src/components/editor/floorplan-panel.tsx b/packages/editor/src/components/editor/floorplan-panel.tsx
+--- a/packages/editor/src/components/editor/floorplan-panel.tsx
++++ b/packages/editor/src/components/editor/floorplan-panel.tsx
+@@ -7043,5 +7043,5 @@ export function FloorplanPanel({
+         ? {
+-            surface: '#0d1028',
+-            minorGrid: '#1f3b55',
+-            majorGrid: '#33729a',
++            surface: '#1a1b1f',
++            minorGrid: '#25272d',
++            majorGrid: '#363942',
+             minorGridOpacity: 0.7,
+diff --git a/packages/editor/src/components/ui/sidebar/tab-bar.tsx b/packages/editor/src/components/ui/sidebar/tab-bar.tsx
+--- a/packages/editor/src/components/ui/sidebar/tab-bar.tsx
++++ b/packages/editor/src/components/ui/sidebar/tab-bar.tsx
+@@ -9,3 +9,3 @@ import { cn } from './../../../lib/utils'
+ 
+-/** The Sanad icon (same drawing as the chat header): an arch with a cyan spark. */
++/** The Sanad icon (same drawing as the chat header): a Planify-style dot-grid arch. */
+ function SanadGlyph() {
+@@ -13,6 +13,25 @@ function SanadGlyph() {
+     <svg aria-hidden="true" fill="none" height="22" viewBox="0 0 24 24" width="22">
+-      <path d="M5 20V11a7 7 0 0 1 14 0v9" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
+-      <path d="M3 20h18" stroke="currentColor" strokeLinecap="round" strokeWidth="1.8" />
+-      <circle cx="12" cy="12.5" fill="var(--sanad-ink, #29a9e1)" r="2.2" />
+-      <path d="M12 8.2v1.2M8.2 12.5h1.2M15.8 12.5h-1.2" stroke="var(--sanad-ink, #29a9e1)" strokeLinecap="round" strokeWidth="1.4" />
++      <circle cx="7.75" cy="3.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="12" cy="3.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="16.25" cy="3.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="3.5" cy="7.75" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="7.75" cy="7.75" fill="currentColor" opacity="0.55" r="1.1" />
++      <circle cx="12" cy="7.75" fill="currentColor" opacity="0.55" r="1.1" />
++      <circle cx="16.25" cy="7.75" fill="currentColor" opacity="0.55" r="1.1" />
++      <circle cx="20.5" cy="7.75" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="3.5" cy="12" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="7.75" cy="12" fill="currentColor" opacity="0.55" r="0.9" />
++      <circle cx="12" cy="12" fill="currentColor" opacity="0.55" r="0.9" />
++      <circle cx="16.25" cy="12" fill="currentColor" opacity="0.55" r="0.9" />
++      <circle cx="20.5" cy="12" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="3.5" cy="16.25" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="7.75" cy="16.25" fill="currentColor" opacity="0.55" r="0.7" />
++      <circle cx="12" cy="16.25" fill="currentColor" opacity="0.55" r="0.7" />
++      <circle cx="16.25" cy="16.25" fill="currentColor" opacity="0.55" r="0.7" />
++      <circle cx="20.5" cy="16.25" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="3.5" cy="20.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="7.75" cy="20.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="12" cy="20.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="16.25" cy="20.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
++      <circle cx="20.5" cy="20.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
+     </svg>
+diff --git a/packages/viewer/src/lib/scene-themes.ts b/packages/viewer/src/lib/scene-themes.ts
+--- a/packages/viewer/src/lib/scene-themes.ts
++++ b/packages/viewer/src/lib/scene-themes.ts
+@@ -195,5 +195,5 @@ export const SCENE_THEMES: SceneTheme[] = [
+     appearance: 'dark',
+-    background: '#1f2433',
++    background: '#1a1b1f',
+     backgroundSky: '#12161f',
+-    ground: '#4a5470',
++    ground: '#39404a',
+     ambient: { color: '#a0b0ff', intensity: 0.25 },

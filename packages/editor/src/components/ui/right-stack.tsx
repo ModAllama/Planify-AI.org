@@ -151,7 +151,7 @@ export function RightStack({
     <RightStackContext.Provider value={true}>
       <div
         className={cn(
-          'pointer-events-none fixed right-4 z-40 flex flex-col items-end gap-2',
+          'pointer-events-none fixed right-4 z-40 flex flex-col items-end gap-2 rtl:right-auto rtl:left-4 rtl:items-start',
           reserveBottomMenu ? 'bottom-[74px]' : 'bottom-4',
           !belowTopMenu && 'top-20',
         )}

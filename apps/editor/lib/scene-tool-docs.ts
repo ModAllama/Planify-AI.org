@@ -1,0 +1,22 @@
+// Tool list the chat assistant is told about. Pure text, safe on the server; scene-tools.ts runs them in the browser.
+export const SCENE_TOOL_DOCS: Record<string, string> = {
+  scene_summary: 'scene_summary {} : the lot size, the levels and, per level, the rooms (id, name, area, box) and counts of walls, items, doors, windows.',
+  list_nodes: 'list_nodes {type?, parent?} : elements with ids. type is one of zone, wall, item, door, window, stair, slab, ceiling, roof, column, level. parent is a level or room id. At most 60 results.',
+  get_node: 'get_node {id} : every property of one element.',
+  move_room: 'move_room {id, dx, dz} : move a room (zone) by dx, dz metres. Its walls, doors, windows and items move with it. +x is east, +z is south in the plan.',
+  rotate_room: 'rotate_room {id, quarterTurns} : turn a room by 90 degrees, quarterTurns 1 (clockwise) or -1.',
+  rename_room: 'rename_room {id, name} : change the name of a room (for example "Majlis", "Master bedroom").',
+  delete_room: 'delete_room {id} : remove a room with the walls only it uses and the items inside. Refused when every wall is shared with another room.',
+  move_item: 'move_item {id, x?, z?, dx?, dz?, y?} : move an item (furniture, fixture) on its level. Give x and z for an absolute spot, or dx and dz for a shift, in metres.',
+  rotate_item: 'rotate_item {id, degrees} : turn an item around the vertical axis. degrees is the new absolute heading (0..360), or give delta to turn by that many degrees.',
+  scale_item: 'scale_item {id, factor} : make an item bigger or smaller, factor 0.3 to 3 (2 = twice the size).',
+  set_wall: 'set_wall {id, start?, end?, thickness?, height?} : change a wall. start and end are [x, z] metres, thickness 0.05..1, height 1..8. Walls joined to it follow.',
+  set_properties: 'set_properties {id, patch} : change any other property of any element (name, visible, a material, a setting) by giving only the keys to change. The result is checked against the element schema; id, type and parent cannot change. Use get_node first to see the keys.',
+  delete_node: 'delete_node {id} : delete one item, door, window, wall, column or similar. Rooms use delete_room. Levels, buildings and the site cannot be deleted here.',
+  design_house: 'design_house {brief} : design a whole house from scratch on an empty plan. brief is the user\'s request in one or two sentences with the lot size and rooms. It runs the design agent and takes a minute; only use it when the plan has no rooms yet or the user asks to start over.',
+  list_catalog: 'list_catalog {category?, search?} : the items in the Elements panel (id, English name, Arabic name, category furniture, appliance, kitchen, bathroom or outdoor, size in metres). Up to 60. Search matches English or Arabic names. Use it to find ids before placing.',
+  list_build_tools: 'list_build_tools {name?} : without name, every Build panel part and the tool that adds it. With name, that tool\'s fields.',
+  build: 'build {tool, input} : add or change parts of the building with the editor\'s own build tools, checked by the editor, one undo step. tool is one of: add_wall, add_door, add_window, create_room, add_column, create_stair, create_roof, add_level, add_fence, add_hedge, add_planting, add_tree, add_rock, add_site_surface, add_steps, place_items (furniture and fixtures from list_catalog: {items:[{assetId,x,z,y?,rotation?}]}), furnish_room, and more (list_build_tools). Positions are metres on the level. Read the fields with list_build_tools {name} before the first use of a tool. A refusal comes back with a reason: fix the input or tell the user.',
+  add_part: 'add_part {kind, props?, parentId?} : add a Build part that has no build tool: slab, ceiling, elevator, shelf, post, spawn, lawn, terrace, cabinet, beam or block. props are its properties (checked against its schema); parentId defaults to the current level.',
+  undo: 'undo {} : undo the last change in the editor.',
+}

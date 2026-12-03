@@ -729,7 +729,7 @@ function RoomName({
         {/* A stable hook for host-app onboarding to point at; nothing here reads it. */}
         <div
           className={cn(
-            '-mx-1.5 flex min-w-0 flex-1 cursor-text items-center gap-1 rounded-md border border-transparent py-0.5 pr-0.5 pl-1.5 transition-colors hover:bg-accent/50',
+            '-mx-1.5 flex min-w-0 flex-1 cursor-text items-center gap-1 rounded-md border border-transparent py-0.5 pe-0.5 ps-1.5 transition-colors hover:bg-accent/50',
             (expanded || open) && 'border-ring/60 bg-accent/40',
             'focus-within:border-ring/60 focus-within:bg-accent/40',
           )}

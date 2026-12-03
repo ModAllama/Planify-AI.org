@@ -49,10 +49,10 @@ export function SceneCard({ scene }: { scene: SceneCardData }) {
   return (
     <li className="group relative">
       <Link
-        className="block rounded-xl border border-border/50 bg-background p-2 transition-colors hover:border-border hover:bg-accent"
+        className="block rounded-xl border border-border/50 bg-background p-2 transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/50 hover:bg-accent hover:shadow-lg"
         href={`/project/${scene.id}`}
       >
-        <div className="flex aspect-video items-center justify-center overflow-hidden rounded-lg bg-accent">
+        <div className="flex aspect-video items-center justify-center overflow-hidden rounded-lg bg-gradient-to-br from-sidebar to-accent">
           {scene.thumbnailUrl && !thumbnailFailed ? (
             <img
               alt=""
@@ -65,11 +65,11 @@ export function SceneCard({ scene }: { scene: SceneCardData }) {
               src={scene.thumbnailUrl}
             />
           ) : (
-            <PascalMark className="h-8 w-8 opacity-15" />
+            <PascalMark className="h-8 w-8 opacity-40" />
           )}
         </div>
         <div className="px-1.5 pt-2.5 pb-1">
-          <h2 className="truncate pr-8 font-medium text-sm">{scene.name}</h2>
+          <h2 className="truncate pe-8 font-medium text-sm">{scene.name}</h2>
           <p className="mt-0.5 text-muted-foreground text-xs">
             {scene.nodeCount} {scene.nodeCount === 1 ? 'node' : 'nodes'} · Updated{' '}
             <time dateTime={scene.updatedAt}>{scene.updatedLabel}</time>
@@ -77,7 +77,7 @@ export function SceneCard({ scene }: { scene: SceneCardData }) {
         </div>
       </Link>
 
-      <div className="absolute right-3 bottom-3" ref={menuRef}>
+      <div className="absolute end-3 bottom-3" ref={menuRef}>
         <button
           aria-expanded={menuOpen}
           aria-haspopup="menu"
@@ -93,11 +93,11 @@ export function SceneCard({ scene }: { scene: SceneCardData }) {
         </button>
         {menuOpen && (
           <div
-            className="absolute right-0 bottom-9 z-10 min-w-36 rounded-xl border border-border bg-popover p-1 text-sm shadow-2xl"
+            className="absolute end-0 bottom-9 z-10 min-w-36 rounded-xl border border-border bg-popover p-1 text-sm shadow-2xl"
             role="menu"
           >
             <button
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-accent"
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-start hover:bg-accent"
               onClick={() => openDialog('rename')}
               role="menuitem"
               type="button"
@@ -106,7 +106,7 @@ export function SceneCard({ scene }: { scene: SceneCardData }) {
               Rename
             </button>
             <button
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-destructive hover:bg-destructive/10"
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-start text-destructive hover:bg-destructive/10"
               onClick={() => openDialog('delete')}
               role="menuitem"
               type="button"

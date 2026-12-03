@@ -1,6 +1,8 @@
 import { useViewer } from '@pascal-app/viewer'
 import { CATALOG_ITEMS, type CatalogItem } from '../components/ui/item-catalog/catalog-items'
 import useEditor, { type CatalogCategory } from '../store/use-editor'
+import { applySaudiCatalog } from './saudi-catalog'
+import { uiFlag } from './ui-flags'
 
 export function filterCatalogItems({
   category,
@@ -17,7 +19,7 @@ export function filterCatalogItems({
   activeFunctionalTag?: string | null
   overrideItems?: readonly CatalogItem[]
 }): readonly CatalogItem[] {
-  return (
+  const result = (
     overrideItems ??
     items.filter((item) => {
       if (!search && category && item.category !== category) return false
@@ -26,6 +28,7 @@ export function filterCatalogItems({
       return !search || item.name.toLowerCase().includes(search.toLowerCase())
     })
   )
+  return overrideItems || !uiFlag('saudiCatalog') ? result : applySaudiCatalog(result)
 }
 
 export function activateCatalogItem(item: CatalogItem) {

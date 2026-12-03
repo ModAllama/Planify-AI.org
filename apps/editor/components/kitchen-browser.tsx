@@ -78,7 +78,7 @@ export function KitchenBrowser({ query = '' }: { query?: string }) {
               key={node.id}
               type="button"
               onClick={() => focusKitchenItem(node.id)}
-              className="block w-full rounded-lg border border-border/60 px-3 py-2 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              className="block w-full rounded-lg border border-border/60 px-3 py-2 text-start text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
             >
               {node.name ||
                 i18n._({ id: 'app.kitchenBrowser.kitchenCabinet', message: 'Kitchen cabinet' })}

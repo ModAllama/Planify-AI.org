@@ -269,7 +269,7 @@ function ProceduralPlacementControls({ node }: { node: ProceduralItemNode }) {
           label={
             <>
               {axis}
-              <sub className="ml-[1px] text-[11px] opacity-70">
+              <sub className="ms-[1px] text-[11px] opacity-70">
                 {i18n._({ id: 'editor.proceduralItems.inspector.pos', message: 'pos' })}
               </sub>
             </>

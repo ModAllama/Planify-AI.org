@@ -1,6 +1,6 @@
 import { type NextRequest, NextResponse } from 'next/server'
 import { resolveAuthMode, sessionPrincipal } from '@/lib/self-host-auth'
-import { PASCAL_LOCALE_HEADER, resolveUiLocale } from '@/lib/ui-locale'
+import { LOCALE_COOKIE, PASCAL_LOCALE_HEADER, resolveUiLocale } from '@/lib/ui-locale'
 
 /**
  * Self-host gate. Pages redirect to `/login` (or `/setup` when nothing is
@@ -22,8 +22,15 @@ export function proxy(request: NextRequest) {
   if (gated) return gated
 
   const headers = new Headers(request.headers)
-  headers.set(PASCAL_LOCALE_HEADER, resolveUiLocale(request.nextUrl.searchParams.get('lang')))
-  return NextResponse.next({ request: { headers } })
+  // `?lang=` picks the language and is remembered in a cookie; without it the cookie decides.
+  const requested = request.nextUrl.searchParams.get('lang')
+  const locale = resolveUiLocale(requested ?? request.cookies.get(LOCALE_COOKIE)?.value)
+  headers.set(PASCAL_LOCALE_HEADER, locale)
+  const response = NextResponse.next({ request: { headers } })
+  if (requested) {
+    response.cookies.set(LOCALE_COOKIE, locale, { path: '/', maxAge: 60 * 60 * 24 * 365 })
+  }
+  return response
 }
 
 export function gateRequest(request: Request): NextResponse | null {

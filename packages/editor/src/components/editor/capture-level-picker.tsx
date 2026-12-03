@@ -8,7 +8,7 @@ import useEditor from '../../store/use-editor'
 
 const rowClass = (selected: boolean) =>
   cn(
-    'flex w-full min-w-0 items-center rounded-lg px-2.5 py-1.5 text-left font-medium text-xs transition-colors',
+    'flex w-full min-w-0 items-center rounded-lg px-2.5 py-1.5 text-start font-medium text-xs transition-colors',
     selected
       ? 'bg-white/10 text-foreground'
       : 'text-muted-foreground/70 hover:bg-white/5 hover:text-muted-foreground',

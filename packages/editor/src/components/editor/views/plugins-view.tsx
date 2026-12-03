@@ -160,7 +160,7 @@ function PluginCard({
     <div
       aria-label={panel.label}
       className={cn(
-        'grid min-h-44 cursor-pointer grid-rows-[auto_1fr_auto] gap-3 rounded-2xl border bg-background/40 p-4 text-left transition-colors',
+        'grid min-h-44 cursor-pointer grid-rows-[auto_1fr_auto] gap-3 rounded-2xl border bg-background/40 p-4 text-start transition-colors',
         selected
           ? 'border-primary ring-[3px] ring-primary/20'
           : 'border-border/60 hover:border-border hover:bg-background/60',
@@ -192,13 +192,13 @@ function PluginCard({
       <div className="flex flex-wrap items-center gap-1.5">
         <AccessChips panel={panel} />
         {entry.installed ? (
-          <span className="ml-auto inline-flex items-center gap-1 text-muted-foreground text-xs">
+          <span className="ms-auto inline-flex items-center gap-1 text-muted-foreground text-xs">
             Manage
             <ChevronRight className="h-3.5 w-3.5" />
           </span>
         ) : (
           <Button
-            className="ml-auto h-7 rounded-full px-3"
+            className="ms-auto h-7 rounded-full px-3"
             disabled={readOnly && !lock}
             onClick={(event) => {
               event.stopPropagation()
@@ -242,7 +242,7 @@ function PluginDetail({
     <aside
       aria-label={`${panel.label} details`}
       className={cn(
-        'flex w-[360px] shrink-0 flex-col gap-5 overflow-y-auto border-border/60 border-l bg-sidebar p-5',
+        'flex w-[360px] shrink-0 flex-col gap-5 overflow-y-auto border-border/60 border-s bg-sidebar p-5',
         floating && 'absolute inset-y-0 right-0 z-10 max-w-full shadow-2xl',
       )}
     >
@@ -257,7 +257,7 @@ function PluginDetail({
         </div>
         <button
           aria-label="Close details"
-          className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className="ms-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           onClick={onClose}
           type="button"
         >
@@ -344,7 +344,7 @@ function PluginDetail({
           <Coins className="h-4 w-4 shrink-0 text-muted-foreground" />
           <span>{usesCredits(panel) ? "Uses this project's credits" : "Doesn't use credits"}</span>
           {credits && usesCredits(panel) && (
-            <span className="ml-auto font-mono text-muted-foreground text-xs tabular-nums">
+            <span className="ms-auto font-mono text-muted-foreground text-xs tabular-nums">
               {credits}
             </span>
           )}
@@ -484,7 +484,7 @@ export function PluginsView() {
         <div className="mb-3 flex items-baseline gap-2.5">
           <h2 className="font-semibold text-[15px] text-foreground">{title}</h2>
           <span className="font-mono text-muted-foreground text-xs">{list.length}</span>
-          {aside && <span className="ml-auto text-muted-foreground text-xs">{aside}</span>}
+          {aside && <span className="ms-auto text-muted-foreground text-xs">{aside}</span>}
         </div>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
           {list.map((entry) => (
@@ -515,7 +515,7 @@ export function PluginsView() {
       {wide && (
         <nav
           aria-label="Plugin categories"
-          className="flex w-56 shrink-0 flex-col gap-0.5 overflow-y-auto border-border/60 border-r px-3.5 py-6"
+          className="flex w-56 shrink-0 flex-col gap-0.5 overflow-y-auto border-border/60 border-e px-3.5 py-6"
         >
           <h4 className="mx-2.5 mb-1.5 font-mono text-[10.5px] text-muted-foreground uppercase tracking-[0.08em]">
             Browse
@@ -528,7 +528,7 @@ export function PluginsView() {
               <button
                 aria-pressed={category === name}
                 className={cn(
-                  'flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm transition-colors',
+                  'flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-start text-sm transition-colors',
                   category === name
                     ? 'bg-accent text-foreground'
                     : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
@@ -643,7 +643,7 @@ export function PluginsView() {
 
       {undoEntry && (
         <div
-          className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2.5 rounded-xl border border-border bg-popover py-1.5 pr-1.5 pl-4 text-sm shadow-2xl"
+          className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2.5 rounded-xl border border-border bg-popover py-1.5 pe-1.5 ps-4 text-sm shadow-2xl"
           role="status"
         >
           <span>

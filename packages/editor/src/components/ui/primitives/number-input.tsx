@@ -147,7 +147,7 @@ export function NumberInput({
         className={`relative z-10 flex items-center overflow-hidden rounded-lg border shadow-elevation-0 transition-all focus-within:border-primary focus-within:ring-1 focus-within:ring-primary ${isDragging ? 'border-neutral-300 bg-transparent ring-1 ring-neutral-200/60 dark:border-border dark:ring-border/50' : 'border-neutral-200/60 bg-white hover:border-neutral-300 dark:border-border/50 dark:bg-accent/30 dark:hover:border-border/80'}`}
       >
         <div
-          className={`z-10 select-none truncate py-1.5 pr-1 pl-2 font-barlow font-medium text-muted-foreground text-xs ${
+          className={`z-10 select-none truncate py-1.5 pe-1 ps-2 font-barlow font-medium text-muted-foreground text-xs ${
             isDragging
               ? 'cursor-ew-resize text-foreground'
               : 'hover:cursor-ew-resize hover:text-foreground'
@@ -160,7 +160,7 @@ export function NumberInput({
         {isEditing ? (
           <input
             autoFocus
-            className="z-10 min-w-0 flex-1 bg-transparent px-2 py-1.5 text-right font-medium font-mono text-foreground text-sm outline-none placeholder:text-muted-foreground/50"
+            className="z-10 min-w-0 flex-1 bg-transparent px-2 py-1.5 text-end font-medium font-mono text-foreground text-sm outline-none placeholder:text-muted-foreground/50"
             onBlur={handleInputBlur}
             onChange={handleInputChange}
             onKeyDown={handleInputKeyDown}
@@ -171,7 +171,7 @@ export function NumberInput({
         ) : (
           <div
             className={
-              'z-10 min-w-0 flex-1 cursor-text truncate px-2 py-1.5 text-right font-medium font-mono text-foreground text-sm tabular-nums tracking-tight transition-colors hover:bg-black/5 dark:hover:bg-white/5'
+              'z-10 min-w-0 flex-1 cursor-text truncate px-2 py-1.5 text-end font-medium font-mono text-foreground text-sm tabular-nums tracking-tight transition-colors hover:bg-black/5 dark:hover:bg-white/5'
             }
             onClick={handleValueClick}
           >

@@ -86,7 +86,7 @@ export function BuildPanelAdvancedSection({
     <section className="flex flex-col" data-build-group="advanced">
       <button
         aria-expanded={open}
-        className="-mx-1.5 flex items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-muted/60"
+        className="-mx-1.5 flex items-center gap-2 rounded-lg px-1.5 py-1.5 text-start transition-colors hover:bg-muted/60"
         onClick={() => {
           const next = !open
           setOpen(next)
@@ -104,7 +104,7 @@ export function BuildPanelAdvancedSection({
           {i18n._({ id: 'editor.buildPanel.advanced', message: 'Advanced' })}
         </h3>
         {hint ? (
-          <span className="ml-auto truncate text-[11px] text-muted-foreground">{hint}</span>
+          <span className="ms-auto truncate text-[11px] text-muted-foreground">{hint}</span>
         ) : null}
       </button>
       {open ? (

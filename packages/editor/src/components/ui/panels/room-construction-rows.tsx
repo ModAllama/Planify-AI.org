@@ -162,10 +162,10 @@ export function ConstructionPart({
       data-construction-row={part}
       data-expanded={open || undefined}
     >
-      <div className="flex items-center gap-1 pr-2.5">
+      <div className="flex items-center gap-1 pe-2.5">
         <button
           aria-expanded={opens ? open : undefined}
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-2 pr-1 pl-2.5 text-left disabled:cursor-default"
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-2 pe-1 ps-2.5 text-start disabled:cursor-default"
           disabled={!opens}
           onClick={onToggleExpanded}
           type="button"
@@ -196,7 +196,7 @@ export function ConstructionPart({
       </div>
       {footer}
       {open && (
-        <div className="flex flex-col gap-2 pr-2.5 pb-3 pl-[42px] text-muted-foreground text-xs">
+        <div className="flex flex-col gap-2 pe-2.5 pb-3 ps-[42px] text-muted-foreground text-xs">
           {children}
         </div>
       )}
@@ -435,14 +435,14 @@ function SitsOn({ zoneId, noFloor }: { zoneId: string; noFloor: boolean }) {
         : i18n._({ id: 'editor.panels.roomConstructionRows.onTheGround', message: 'On the ground' })
   if (noFloor)
     return (
-      <span className="mb-2 ml-[42px] text-muted-foreground text-xs" data-sits-on="none">
+      <span className="mb-2 ms-[42px] text-muted-foreground text-xs" data-sits-on="none">
         {i18n._({ id: 'editor.panels.roomConstructionRows.noFloor', message: 'No floor' })}
       </span>
     )
   if (!summary.id) return null
   return (
     <button
-      className="mb-2 ml-[42px] flex items-center gap-1 text-left text-muted-foreground text-xs transition-colors hover:text-foreground"
+      className="mb-2 ms-[42px] flex items-center gap-1 text-start text-muted-foreground text-xs transition-colors hover:text-foreground"
       data-sits-on={summary.id}
       onClick={() => openFloorFoundation(summary.id)}
       type="button"
@@ -1163,7 +1163,7 @@ export function RoomConstructionRows({ room }: { room: RoomSelectionRecord }) {
         </span>
       )}
       <ShapeChoice
-        className="mt-3 rounded-full border border-border border-dashed py-1.5 pr-1.5 pl-3.5 font-medium text-[13px] text-foreground"
+        className="mt-3 rounded-full border border-border border-dashed py-1.5 pe-1.5 ps-3.5 font-medium text-[13px] text-foreground"
         data="add-mezzanine"
         label={i18n._({ id: 'editor.panels.roomConstructionRows.addMezzanine', message: '+ Add mezzanine' })}
         onPick={(shape) => startMezzanineDraft(zoneId, shape)}

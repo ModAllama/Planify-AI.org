@@ -1,0 +1,229 @@
+diff --git a/apps/editor/components/assistant-panel.tsx b/apps/editor/components/assistant-panel.tsx
+--- a/apps/editor/components/assistant-panel.tsx
++++ b/apps/editor/components/assistant-panel.tsx
+@@ -7,3 +7,3 @@ import { useCallback, useEffect, useRef, useState } from 'react'
+ import { extractPlan, type Plan, validatePlan } from '@/lib/agent-plan'
+-import { type ApplyHandle, applyPlan, plotBuildable, previewFit, siteBounds, undoPlan, upperLevelMissing } from '@/lib/apply-plan'
++import { type ApplyHandle, applyPlan, currentFront, plotBuildable, previewFit, siteBounds, undoPlan, upperLevelMissing } from '@/lib/apply-plan'
+ import { PlotCard, plotEnabled } from './plot-card'
+@@ -290,2 +290,3 @@ export function AssistantPanel() {
+             ...(lotSize ? { lot: lotSize } : {}),
++            ...(currentFront() ? { front: currentFront() } : {}),
+           })
+diff --git a/apps/editor/components/design-intake-card.tsx b/apps/editor/components/design-intake-card.tsx
+--- a/apps/editor/components/design-intake-card.tsx
++++ b/apps/editor/components/design-intake-card.tsx
+@@ -3,2 +3,3 @@
+ import { useState } from 'react'
++import { currentFront, plotInfo, setFrontSide } from '@/lib/apply-plan'
+ import { composeFacts, type IntakeAnswers, INTAKE_QUESTIONS, loadIntake, saveIntake } from '@/lib/design-intake'
+@@ -8,2 +9,11 @@ export function DesignIntakeCard({ ar, onStart, onSkip }: { ar: boolean; onStart
+   const [answers, setAnswers] = useState<IntakeAnswers>(() => loadIntake())
++  const [front, setFront] = useState<'n' | 's' | 'e' | 'w' | null>(() => currentFront())
++  const hasPlot = plotInfo() !== null
++  const sides: { v: 'n' | 's' | 'e' | 'w'; ar: string; en: string }[] = [
++    { v: 'n', ar: '\u0634\u0645\u0627\u0644', en: 'North' },
++    { v: 's', ar: '\u062c\u0646\u0648\u0628', en: 'South' },
++    { v: 'e', ar: '\u0634\u0631\u0642', en: 'East' },
++    { v: 'w', ar: '\u063a\u0631\u0628', en: 'West' },
++  ]
++  const sideWord = (v: string) => sides.find((x) => x.v === v)?.en.toLowerCase() ?? ''
+   return (
+@@ -27,2 +37,20 @@ export function DesignIntakeCard({ ar, onStart, onSkip }: { ar: boolean; onStart
+         ))}
++        {hasPlot ? (
++          <div className="flex flex-wrap items-center gap-1.5">
++            <span className="min-w-24 text-muted-foreground">{ar ? '\u062c\u0647\u0629 \u0627\u0644\u0645\u062f\u062e\u0644 (\u0627\u0644\u0634\u0627\u0631\u0639)' : 'Entrance side (street)'}</span>
++            {sides.map((o) => (
++              <button
++                className={`rounded-lg border px-2 py-0.5 ${front === o.v ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:bg-accent'}`}
++                key={o.v}
++                onClick={() => {
++                  setFront(o.v)
++                  setFrontSide(o.v)
++                }}
++                type="button"
++              >
++                {ar ? o.ar : o.en}
++              </button>
++            ))}
++          </div>
++        ) : null}
+       </div>
+@@ -33,3 +61,3 @@ export function DesignIntakeCard({ ar, onStart, onSkip }: { ar: boolean; onStart
+             saveIntake(answers)
+-            onStart(composeFacts(answers))
++            onStart(front ? `${composeFacts(answers)} The entrance faces ${sideWord(front)}.` : composeFacts(answers))
+           }}
+diff --git a/apps/editor/lib/agent-design.ts b/apps/editor/lib/agent-design.ts
+--- a/apps/editor/lib/agent-design.ts
++++ b/apps/editor/lib/agent-design.ts
+@@ -25,2 +25,3 @@ export const startSchema = z.object({
+   lot: z.object({ width: z.number().min(8).max(500), depth: z.number().min(8).max(500) }).optional(),
++  front: z.enum(['n', 's', 'e', 'w']).optional(),
+ })
+@@ -84,3 +85,3 @@ export function handleDesignStart(rawBody: unknown): { status: number; body: unk
+   if (!parsed.success) return { status: 400, body: { error: 'invalid_request' } }
+-  const { message, locale, lot } = parsed.data
++  const { message, locale, lot, front } = parsed.data
+   const fromText = lotFromText(message)
+@@ -93,2 +94,3 @@ export function handleDesignStart(rawBody: unknown): { status: number; body: unk
+     lotSource: fromText ? 'message' : lot ? 'site' : 'assumed',
++    ...(front ? { front } : {}),
+   })
+diff --git a/apps/editor/lib/apply-plan.ts b/apps/editor/lib/apply-plan.ts
+--- a/apps/editor/lib/apply-plan.ts
++++ b/apps/editor/lib/apply-plan.ts
+@@ -5,3 +5,3 @@ import { createZone, DEFAULT_LEVEL_HEIGHT, generateId, LevelNode, storeyInsertIn
+ import { type Bounds, type FitReport, fitPlanToLot, type Plan } from './agent-plan'
+-import { buildableBox, DEFAULT_STREET_WIDTH_M, type PlotInfo, type PlotResult } from './plot'
++import { buildableBox, DEFAULT_STREET_WIDTH_M, edgeForSide, frontSide, type PlotInfo, type PlotResult } from './plot'
+ 
+@@ -173 +173,16 @@ export function undoPlan(handle: ApplyHandle): { ok: true } | { ok: false; error
+ }
++
++/** The entrance side now marked on the plot (first street edge), or null when none is marked. */
++export function currentFront(): 'n' | 's' | 'e' | 'w' | null {
++  const info = plotInfo()
++  return info ? frontSide(info) : null
++}
++
++/** Marks the plot edge on that side as the street entrance (first street edge). Same thing the plot card does by a click. */
++export function setFrontSide(side: 'n' | 's' | 'e' | 'w'): void {
++  const info = plotInfo()
++  if (!info) return
++  const i = edgeForSide(info.points, side)
++  const next = [i, ...info.streetEdges.filter((e) => e !== i)]
++  useScene.getState().updateNode(info.siteId as never, { streetEdges: next } as never)
++}
+diff --git a/apps/editor/lib/design-agent.ts b/apps/editor/lib/design-agent.ts
+--- a/apps/editor/lib/design-agent.ts
++++ b/apps/editor/lib/design-agent.ts
+@@ -192,2 +192,10 @@ export const batchOk = (state: RunState): boolean => !state.single && (stageOf(s
+ 
++/** What a good villa programme looks like. The geometry solver draws it, so only the rooms and areas matter. */
++const PROGRAM_GUIDE =
++  'PROGRAMME GUIDE (you choose rooms and areas, the code places them): ' +
++  'zones are public (entrance, majlis, living, dining, kitchen), circulation (one hall that touches every room, one stair on a two-floor house) and private (bedrooms each paired with a bathroom). ' +
++  'Put the majlis next to the entrance and away from bedrooms, the kitchen next to the dining room, bathrooms and the kitchen on shared walls so pipes stack. ' +
++  'Give the master bedroom the largest area with its own bathroom. Keep every area inside the usual range for its type and the total inside the budget. Add a hall of 8 to 14 m2 when there are 6 or more rooms.'
++const FRONT_WORD: Record<string, string> = { n: 'north', s: 'south', e: 'east', w: 'west' }
++
+ export function buildMessages(state: RunState, skill: string): ChatMessage[] {
+@@ -201,2 +209,3 @@ export function buildMessages(state: RunState, skill: string): ChatMessage[] {
+     skillSection(skill, stage === 'placement' && allowedNow.includes('propose_layout') ? 'Stage oneshot' : stage === 'placement' ? 'Stage placement rooms' : `Stage ${stage}`),
++    stage === 'program' ? PROGRAM_GUIDE + (state.front ? ` The street and entrance are on the ${FRONT_WORD[state.front]} side.` : '') : '',
+     state.floors === 2 ? skillSection(skill, state.floor === 1 ? 'Two floors upper' : 'Two floors ground') : '',
+diff --git a/apps/editor/lib/design-fast.ts b/apps/editor/lib/design-fast.ts
+--- a/apps/editor/lib/design-fast.ts
++++ b/apps/editor/lib/design-fast.ts
+@@ -1,3 +1,4 @@
+ import { countFacts, featureFacts } from './design-brief'
+-import { auditOf, executeAction, type LogEntry, type Pair, type RunState, stageOf, unplaced } from './design-state'
++import { solveOriented } from './design-solver'
++import { auditOf, boxOf, executeAction, type LogEntry, type Pair, type RunState, stageOf, unplaced } from './design-state'
+ 
+@@ -6,2 +7,5 @@ import { auditOf, executeAction, type LogEntry, type Pair, type RunState, stageO
+ 
++/** Flag PLANIFY_AGENT_HYBRID=0 goes back to the model placing rooms. */
++export const hybridOn = () => process.env.PLANIFY_AGENT_HYBRID !== '0'
++
+ const TWO_FLOORS = /\b(two|2)[ -]?(floors?|stor(?:e)?ys?)\b|duplex|\u062f\u0648\u0631\u064a\u0646|\u0637\u0627\u0628\u0642\u064a\u0646/i
+@@ -63,2 +67,9 @@ export function autoSteps(input: RunState): RunState {
+   }
++  // Hybrid: the model gave the programme, the geometry solver draws the whole floor (no model request).
++  if (hybridOn() && stageOf(state) === 'placement' && state.program && state.floor !== 1 && Object.keys(state.placed).length === 0) {
++    const solved = solveOriented(boxOf(state), state.program, state.front)
++    if (solved) {
++      state = addEntry({ ...state, placed: solved, dirty: true, hybrid: true }, 'solve_layout', 'the geometry solver placed every room', true, `${Object.keys(solved).length} rooms placed by code${state.front ? ` (entrance side ${state.front})` : ''}.`)
++    }
++  }
+   return state
+@@ -71,6 +82,8 @@ export function autoFinish(state: RunState): RunState {
+   const capped = (state.auditRounds ?? 0) >= 3 || state.repairRounds >= 3
+-  if (!capped && (audit.hard > 0 || audit.soft > 0)) return state
+-  const out = executeAction(state, { action: 'finish' } as never)
++  // A solver-drawn layout with no hard errors is finished by code: the model's moves made such plans worse in testing.
++  const solverOk = !!state.hybrid && audit.hard === 0
++  if (!capped && !solverOk && (audit.hard > 0 || audit.soft > 0)) return state
++  const out = executeAction(solverOk ? { ...state, repairRounds: Math.max(2, state.repairRounds) } : state, { action: 'finish' } as never)
+   if (out.ok) {
+-    return addEntry({ ...out.state, log: state.log }, 'finish', capped ? 'repair limit (3), best version kept' : 'audit clean, finished by code', true, out.result)
++    return addEntry({ ...out.state, log: state.log }, 'finish', capped ? 'repair limit (3), best version kept' : solverOk && (audit.soft > 0) ? 'solver layout, no hard errors, finished by code' : 'audit clean, finished by code', true, out.result)
+   }
+diff --git a/apps/editor/lib/design-solver.ts b/apps/editor/lib/design-solver.ts
+--- a/apps/editor/lib/design-solver.ts
++++ b/apps/editor/lib/design-solver.ts
+@@ -173 +173,28 @@ export function defaultProgram(opts: { message: string; answers: string[]; box:
+ }
++
++export type Front = 'n' | 's' | 'e' | 'w'
++
++/**
++ * solveLayout with the public band on the street side. The solver builds with the front at the low-z
++ * edge ("n"); other sides are the same layout mirrored or turned (rooms swap width and depth when turned).
++ */
++export function solveOriented(box: Box, program: ProgramRoom[], front: Front | undefined): Record<string, Placed> | null {
++  if (!front || front === 'n') return solveLayout(box, program)
++  if (front === 's') {
++    const out = solveLayout(box, program)
++    if (!out) return null
++    const m: Record<string, Placed> = {}
++    for (const [k, v] of Object.entries(out)) m[k] = { ...v, z: r2(box.z0 + box.z1 - v.z - v.d) }
++    return m
++  }
++  // e / w: solve in the turned box, then turn back.
++  const turned: Box = { x0: box.z0, z0: box.x0, x1: box.z1, z1: box.x1 }
++  const out = solveLayout(turned, program)
++  if (!out) return null
++  const m: Record<string, Placed> = {}
++  for (const [k, v] of Object.entries(out)) {
++    const x = v.z
++    m[k] = { x: front === 'w' ? r2(x) : r2(box.x0 + box.x1 - x - v.d), z: r2(v.x), w: v.d, d: v.w }
++  }
++  return m
++}
+diff --git a/apps/editor/lib/design-state.ts b/apps/editor/lib/design-state.ts
+--- a/apps/editor/lib/design-state.ts
++++ b/apps/editor/lib/design-state.ts
+@@ -4,3 +4,3 @@ import { type AuditResult, auditPlan, auditText } from './design-audit'
+ import { countFacts, featureFacts } from './design-brief'
+-import { defaultProgram, solveLayout } from './design-solver'
++import { defaultProgram, type Front, solveOriented } from './design-solver'
+ import { checkDesign, type Kind, MIN_SHARED, sharedWall } from './design-rules'
+@@ -72,2 +72,4 @@ export type RunState = {
+   lotSource: 'message' | 'site' | 'assumed'
++  front?: Front // the street side of the plot: the public rooms and entrance go there
++  hybrid?: boolean // the layout was drawn by the geometry solver right after the programme
+   brief: Brief | null
+@@ -108,2 +110,3 @@ export function newRun(opts: {
+   lotSource: RunState['lotSource']
++  front?: Front
+ }): RunState {
+@@ -879,3 +882,3 @@ export function salvage(input: RunState): RunState {
+   if (Object.keys(state.placed).length === 0 && !upperFloor) {
+-    const solved = solveLayout(boxOf(state), state.program)
++    const solved = solveOriented(boxOf(state), state.program, state.front)
+     if (solved) {
+diff --git a/apps/editor/lib/plot.ts b/apps/editor/lib/plot.ts
+--- a/apps/editor/lib/plot.ts
++++ b/apps/editor/lib/plot.ts
+@@ -117 +117,18 @@ export function frontSide(plot: PlotInfo): 'n' | 's' | 'e' | 'w' | null {
+ }
++
++/** The plot edge that lies furthest toward a side: n = lowest z, s = highest z, w = lowest x, e = highest x. */
++export function edgeForSide(points: Pt[], side: 'n' | 's' | 'e' | 'w'): number {
++  let best = 0
++  let bestV = Number.POSITIVE_INFINITY
++  points.forEach((a, i) => {
++    const b = points[(i + 1) % points.length] as Pt
++    const mx = (a[0] + b[0]) / 2
++    const mz = (a[1] + b[1]) / 2
++    const v = side === 'n' ? mz : side === 's' ? -mz : side === 'w' ? mx : -mx
++    if (v < bestV) {
++      bestV = v
++      best = i
++    }
++  })
++  return best
++}

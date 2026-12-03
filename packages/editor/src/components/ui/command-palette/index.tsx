@@ -78,7 +78,7 @@ export function rankedGroups(actions: CommandAction[], search: string): ActionGr
 
 function Shortcut({ keys }: { keys: string[] }) {
   return (
-    <span className="ml-auto flex shrink-0 items-center gap-0.5">
+    <span className="ms-auto flex shrink-0 items-center gap-0.5">
       {keys.map((k) => (
         <kbd
           className="flex min-w-4.5 items-center justify-center rounded border border-border/60 bg-muted/60 px-1 py-0.5 text-[10px] text-muted-foreground leading-none"
@@ -330,10 +330,10 @@ export function CommandPalette({ emptyAction }: { emptyAction?: CommandPaletteEm
           >
             {/* Search bar */}
             <div className="flex items-center border-border/50 border-b px-3">
-              <Search className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
+              <Search className="me-2 h-4 w-4 shrink-0 text-muted-foreground" />
               {page && (
                 <button
-                  className="mr-2 shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted/70"
+                  className="me-2 shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted/70"
                   onClick={goBack}
                   type="button"
                 >

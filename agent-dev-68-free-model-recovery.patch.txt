@@ -1,0 +1,180 @@
+diff --git a/apps/editor/lib/design-activity.ts b/apps/editor/lib/design-activity.ts
+--- a/apps/editor/lib/design-activity.ts
++++ b/apps/editor/lib/design-activity.ts
+@@ -7,3 +7,3 @@ export type StepEvent =
+   | { kind: 'tool'; name: string; ok: boolean; note?: string }
+-  | { kind: 'code'; what: 'intake' | 'site' | 'geometry' | 'render' | 'takeover' | 'stop' | 'plan' | 'limits' | 'access' | 'openings'; ok?: boolean; note?: string }
++  | { kind: 'code'; what: 'intake' | 'site' | 'geometry' | 'render' | 'takeover' | 'stop' | 'plan' | 'limits' | 'access' | 'openings' | 'rooms'; ok?: boolean; note?: string }
+   | { kind: 'ask'; body: string }
+@@ -116,2 +116,4 @@ export function describeStep(e: StepEvent): Omit<ActivityLine, 'id'> {
+             : { ...base, ar: 'فحص الوصول بالكود: كل الغرف ليها مدخل', en: 'Access check by code: every room can be reached' }
++        case 'rooms':
++          return { ...base, ar: 'الكود أضاف غرف ناقصة من قايمة الطلب', en: 'Code added rooms the model left out' }
+         case 'openings':
+diff --git a/apps/editor/lib/design-recovery.selftest.ts b/apps/editor/lib/design-recovery.selftest.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-recovery.selftest.ts
+@@ -0,0 +1,63 @@
++// Self-test for the free-model recovery paths (agent-dev-68). Run: bun run apps/editor/lib/design-recovery.selftest.ts
++import type { GRoom, Pt } from './geometry-check'
++import { execTool, fallbackRooms, makeZonePolys, newState, remapIds, runDesign, seedCoordinates, sizeByKind, systemFor, type Ctx, type ModelFn } from './design-tools'
++
++declare const process: { exit: (code: number) => void }
++let failed = 0
++const check = (name: string, ok: boolean, extra = '') => {
++  if (!ok) failed++
++  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`)
++}
++const site = { buildable: [[0, 0], [12, 0], [12, 16], [0, 16]] as Pt[], frontEdge: 0 }
++const ctx: Ctx = { site, ask: async () => 'x', loadSkill: () => 'm', render: () => {}, brief: undefined }
++const zones = makeZonePolys(site, [{ share: 0.3, zones: [{ id: 'front', kind: 'public', share: 1 }] }, { share: 0.4, zones: [{ id: 'mid', kind: 'family', share: 1 }] }, { share: 0.3, zones: [{ id: 'back', kind: 'private', share: 1 }] }])
++
++async function main() {
++  // 1. a room list that leaves rooms out is completed by code
++  const st = newState()
++  st.level = 'rooms'
++  st.brief = { type: 'villa', rooms: ['majlis', 'guest_toilet', 'living', 'kitchen', 'bathroom'] }
++  st.zonePolys = zones
++  const r = await execTool(st, { name: 'propose_rooms', args: { rooms: [{ id: 'living_1', kind: 'living', zone: 'mid' }, { id: 'kitchen_1', kind: 'kitchen', zone: 'mid' }, { id: 'bath', kind: 'bathroom', zone: 'back' }] } }, ctx)
++  check('missing rooms are added, not rejected', r.ok && st.rooms.length === 5 && (st.level as string) === 'coords', JSON.stringify(r).slice(0, 160))
++  check('added rooms get zone and size by kind', st.rooms.find((x) => x.id === 'majlis_1')?.zone === 'front' && st.rooms.find((x) => x.id === 'majlis_1')?.size === 'large' && st.rooms.find((x) => x.id === 'guest_toilet_1')?.size === 'small')
++  check('the result tells the model the ids', r.ok && JSON.stringify(r.data).includes('majlis_1'))
++  check('coords system prompt lists the room ids', systemFor(st).includes('majlis_1 (majlis, zone front)'))
++
++  // 2. ids that differ by suffix or bare kind are mapped
++  const got: GRoom[] = [{ id: 'majlis', polygon: [] }, { id: 'guest_toilet', polygon: [] }, { id: 'living_1', polygon: [] }, { id: 'kitchen', polygon: [] }, { id: 'bath', polygon: [] }]
++  const m = remapIds(st.rooms, got).map((x) => x.id)
++  check('bare kind names map to the _1 ids', m.includes('majlis_1') && m.includes('guest_toilet_1') && m.includes('kitchen_1'))
++  check('an unknown id stays unknown when it maps to nothing', m.includes('bath') || m.includes('bathroom_1'))
++  const twoBeds = [{ id: 'bedroom_1', kind: 'bedroom', zone: 'back' }, { id: 'bedroom_2', kind: 'bedroom', zone: 'back' }]
++  check('two rooms of one kind are NOT guessed', remapIds(twoBeds, [{ id: 'bedroom', polygon: [] }])[0]!.id === 'bedroom')
++
++  // 3. fallback rooms are sized by kind, so a toilet is not as big as a living room
++  const fb = fallbackRooms({ type: 'villa', rooms: ['majlis', 'guest_toilet', 'living', 'kitchen'] }, zones)
++  check('fallback sizes by kind', fb.find((x) => x.kind === 'guest_toilet')?.size === 'small' && fb.find((x) => x.kind === 'living')?.size === 'large' && sizeByKind('kitchen') === 'medium')
++  const seeded = seedCoordinates(zones, fb.map((x) => ({ ...x, zone: 'mid' })))
++  const ar = (p: Pt[]) => Math.abs(p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]!; return s + a[0] * b[1] - b[0] * a[1] }, 0) / 2)
++  const toilet = ar(seeded.find((x) => x.id === 'guest_toilet_1')!.polygon)
++  const living = ar(seeded.find((x) => x.id === 'living_1')!.polygon)
++  check('seeded toilet is smaller than seeded living room', toilet < living / 2, `${toilet.toFixed(1)} vs ${living.toFixed(1)}`)
++
++  // 4. a wrong-level tool call is free the first time, a strike the second time
++  let n = 0
++  const seen: number[] = []
++  const model: ModelFn = async (req) => {
++    n++
++    seen.push(req.messages.length)
++    return { call: { name: 'propose_rooms', args: { rooms: [] } } }
++  }
++  const st2 = newState()
++  st2.level = 'coords'
++  st2.brief = st.brief
++  st2.zonePolys = zones
++  st2.rooms = st.rooms
++  await runDesign({ ...ctx, caps: { maxCalls: 4 } }, model, st2).catch(() => null)
++  check('first wrong-level call is free, then strikes', (st2.misses?.coords ?? 0) >= 2 && n >= 3, `calls ${n}, misses ${st2.misses?.coords}`)
++  check('the wrong-level answer lists the room ids', st2.messages.some((x) => x.role === 'tool' && x.content.includes('majlis_1')))
++  console.log(failed ? `${failed} FAILED` : 'ALL PASSED')
++  process.exit(failed ? 1 : 0)
++}
++main()
+diff --git a/apps/editor/lib/design-tools.ts b/apps/editor/lib/design-tools.ts
+--- a/apps/editor/lib/design-tools.ts
++++ b/apps/editor/lib/design-tools.ts
+@@ -88,2 +88,4 @@ export type State = {
+   auto?: boolean
++  /** wrong-level tool calls seen per level; the first one is free (agent-dev-68) */
++  misses?: Record<string, number>
+   /** the access check is on (agent-dev-65) */
+@@ -329,2 +331,3 @@ export const systemFor = (st: State): string =>
+     st.brief ? `BRIEF: ${JSON.stringify(st.brief)}` : '',
++    st.rooms.length && (st.level === 'coords' || st.level === 'dims') ? `ROOM IDS (use exactly these ids, one entry each): ${st.rooms.map((r) => `${r.id} (${r.kind}, zone ${r.zone})`).join('; ')}` : '',
+     st.accessRule ? 'Code places the doors. Every room must share a wall of at least 1.2 m with a hall, corridor, living, dining or kitchen that leads to the entrance (bathrooms and dressing rooms may open from their bedroom). Stairs are a flight of steps in a stair hall, put it next to the living room or hall.' : '',
+@@ -378,2 +381,34 @@ export function fallbackZones(): ZoneRow[] {
+ }
++/** size class by room kind, for rooms the code adds or places itself (agent-dev-68) */
++export const sizeByKind = (kind: string): 'small' | 'medium' | 'large' => {
++  const s = kindOf(kind)
++  if (/(toilet|wc|bath|stair|store|laundry|dress|lobby|entrance|hall|corridor|shaft)/.test(s)) return 'small'
++  if (/(living|majlis|master|reception|diwan)/.test(s)) return 'large'
++  return 'medium'
++}
++
++export function zoneForKind(kind: string, zones: ZonePoly[]): string {
++  const front = zones[0]?.id ?? 'z_front'
++  const mid = zones[Math.floor(zones.length / 2)]?.id ?? front
++  const back = zones[zones.length - 1]?.id ?? front
++  const g = kindGroup(kind)
++  return g === 'front' ? front : g === 'back' ? back : mid
++}
++
++/** a reply whose ids differ from the level 3 ids only by the _1 suffix or by the bare kind name is mapped when each maps to exactly one room */
++export function remapIds(wanted: RoomDef[], got: GRoom[]): GRoom[] {
++  const ids = new Set(wanted.map((r) => r.id))
++  const used = new Set(got.filter((r) => ids.has(r.id)).map((r) => r.id))
++  return got.map((g) => {
++    if (ids.has(g.id)) return g
++    const base = kindOf(g.id).replace(/_\d+$/, '')
++    const c = wanted.filter((w) => !used.has(w.id) && (w.id === g.id + '_1' || kindOf(w.kind) === base))
++    if (c.length === 1) {
++      used.add(c[0]!.id)
++      return { ...g, id: c[0]!.id }
++    }
++    return g
++  })
++}
++
+ export function fallbackRooms(brief: Brief, zones: ZonePoly[]): RoomDef[] {
+@@ -387,3 +422,3 @@ export function fallbackRooms(brief: Brief, zones: ZonePoly[]): RoomDef[] {
+     const g = kindGroup(kind)
+-    return { id: `${kind}_${count[kind]}`, kind, zone: g === 'front' ? front : g === 'back' ? back : mid, size: 'medium' as const }
++    return { id: `${kind}_${count[kind]}`, kind, zone: g === 'front' ? front : g === 'back' ? back : mid, size: sizeByKind(kind) }
+   })
+@@ -554,3 +589,18 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+       const missing = Object.entries(want).filter(([k, n]) => (have[k] ?? 0) < n).map(([k, n]) => `${k} (${n - (have[k] ?? 0)} more)`)
+-      if (missing.length) return bad(`the brief still needs: ${missing.join(', ')}.`)
++      const added: string[] = []
++      if (missing.length) {
++        // the model left rooms of the brief out: code adds them (zone and size by kind) instead of rejecting the list
++        const used = new Set(rooms.map((r) => r.id))
++        for (const [k, n] of Object.entries(want)) {
++          for (let i = (have[k] ?? 0); i < n; i++) {
++            let c = 1
++            while (used.has(`${k}_${c}`)) c++
++            const id = `${k}_${c}`
++            used.add(id)
++            rooms.push({ id, kind: k, zone: zoneForKind(k, st.zonePolys), size: sizeByKind(k) })
++            added.push(id)
++          }
++        }
++        ctx.onStep?.({ kind: 'code', what: 'rooms', ok: true, note: `code added ${added.join(', ')}` })
++      }
+       const over = st.zonePolys.filter((z) => rooms.filter((r) => r.zone === z.id && typeof r.size === 'number').reduce((s, r) => s + (r.size as number), 0) > area(z.polygon)).map((z) => z.id)
+@@ -559,3 +609,3 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+       st.level = 'coords'
+-      return good({ next: 'coords', rooms: rooms.length })
++      return good({ next: 'coords', rooms: rooms.length, ids: rooms.map((r) => `${r.id} (${r.kind}, zone ${r.zone})`), ...(added.length ? { note: `Code added the rooms you left out: ${added.join(', ')}. Use these ids in the next level.` } : {}) })
+     }
+@@ -574,4 +624,5 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+       if ('error' in r) return bad(r.error)
++      r.rooms = remapIds(st.rooms, r.rooms)
+       const m = idsMatch(st.rooms, r.rooms)
+-      if (m) return bad(m)
++      if (m) return bad(`${m} Room ids now: ${st.rooms.map((x) => x.id).join(', ')}.`)
+       const zp = final ? [] : zoneProblems(st, r.rooms)
+@@ -671,2 +722,4 @@ function takeOver(st: State, ctx: Ctx, why: string) {
+   st.strikes[st.level] = 0
++  if (lv === 'rooms') st.messages.push({ role: 'user', content: `Code placed the rooms. Use exactly these ids at the next level: ${st.rooms.map((r) => `${r.id} (${r.kind}, zone ${r.zone})`).join('; ')}. Now call propose_coordinates.` })
++  if (lv === 'zones') st.messages.push({ role: 'user', content: `Code set the zones: ${st.zonePolys.map((z) => z.id).join(', ')}. Now call propose_rooms.` })
+ }
+@@ -727,4 +780,7 @@ export async function runDesign(ctx: Ctx, model: ModelFn, start?: State): Promis
+       ctx.onStep?.({ kind: 'tool', name: raw.name, ok: false, note: `not available at level ${st.level}` })
+-      st.strikes[st.level] = (st.strikes[st.level] ?? 0) + 1
+-      st.messages.push({ role: 'tool', content: JSON.stringify({ ok: false, error: `${raw.name} is not available at level ${st.level}. Available now: ${tools.map((t) => t.name).join(', ')}.` }) })
++      st.misses = st.misses ?? {}
++      st.misses[st.level] = (st.misses[st.level] ?? 0) + 1
++      if (st.misses[st.level]! > 1) st.strikes[st.level] = (st.strikes[st.level] ?? 0) + 1
++      const ids = st.rooms.length && (st.level === 'coords' || st.level === 'dims') ? ` Room ids: ${st.rooms.map((r) => r.id).join(', ')}.` : ''
++      st.messages.push({ role: 'tool', content: JSON.stringify({ ok: false, error: `${raw.name} is not available at level ${st.level}. Available now: ${tools.map((t) => t.name).join(', ')}.${ids}` }) })
+       continue

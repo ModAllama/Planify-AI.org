@@ -1,6 +1,8 @@
 import { Howl, Howler } from 'howler'
 import { getViewerConfig } from '../lib/viewer-config'
 import { useAudioSettings } from './audio-settings'
+import { getSoundPack } from './sound-pack'
+import { playSynth } from './synth-pack'
 import { SOUNDS, type SoundName } from './sounds'
 
 /** A host cue with filenames relative to the configured SFX base URL. */
@@ -217,6 +219,12 @@ export function playSound(sound: SoundName | SoundDefinition, options: SoundPlay
   lastPlayedAt.set(name, times)
 
   try {
+    // The soft pack makes the cue with WebAudio. A cue it has no version of plays the recorded file below.
+    if (getSoundPack() === 'soft') {
+      const mult = Number.isFinite(options.volumeMultiplier) ? Math.max(0, Math.min(2, options.volumeMultiplier!)) : 1
+      const jitter = config.volumeRange ? randomInRange(config.volumeRange) : 1
+      if (playSynth(config.src, (masterVolume / 100) * (sfxVolume / 100) * jitter * mult, options.stereo)) return
+    }
     preloadSounds()
     const sounds = sfxCache.get(name)
     if (!sounds || sounds.length === 0) return

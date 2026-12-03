@@ -74,7 +74,7 @@ export function HoverChip() {
       <div className="pa-hlabel" ref={label}>
         {hover ? (
           busy ? (
-            'Pascal is working on this'
+            'Sanad is working on this'
           ) : (
             <>
               {plus}

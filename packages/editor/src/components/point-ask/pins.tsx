@@ -52,7 +52,7 @@ import { PinFootprint } from './pin-footprint'
 const COMPARE_REFUSAL_WORDS = {
   'history-held': 'Another change is in progress. Try again in a moment.',
   'no-before': 'The scene has changed too much since to show how it was.',
-  'turn-working': "Pascal is still working. Try again when it's done.",
+  'turn-working': "Sanad is still working. Try again when it's done.",
 } as const
 
 const SETTLED = new Set(['done', 'answered', 'no-change', 'undone'])
@@ -504,13 +504,13 @@ function PinView({
   const changes = model.changedTargetIds.length
   const overHere =
     model.state === 'needs-input'
-      ? 'Pascal needs you over here'
+      ? 'Sanad needs you over here'
       : model.state === 'error'
         ? 'Something failed over here'
         : changes > 0
           ? `${changes} change${changes === 1 ? '' : 's'} over here`
           : model.state === 'working'
-            ? 'Pascal is working over here'
+            ? 'Sanad is working over here'
             : 'Over here'
   return (
     <>
@@ -623,7 +623,7 @@ function PinView({
             ? pin.label
             : model.state === 'working' && model.sentence
               ? model.sentence
-              : 'Sent to Pascal'
+              : 'Sent to Sanad'
         }
       >
         {PIN_SVG}
@@ -744,14 +744,14 @@ function PinCard() {
       : model.state === 'answered'
         ? (model.answer ?? '').split('\n').slice(0, 2).join(' ')
         : model.state === 'no-change'
-          ? `Pascal didn't change ${pin.label}.`
+          ? `Sanad didn't change ${pin.label}.`
           : model.state === 'error'
-            ? (model.error ?? 'Pascal could not do this.')
+            ? (model.error ?? 'Sanad could not do this.')
             : model.state === 'needs-input'
-              ? (model.question ?? 'Pascal needs a word from you.')
+              ? (model.question ?? 'Sanad needs a word from you.')
               : model.state === 'undone'
                 ? 'Undone'
-                : model.sentence || 'Pascal is on it'
+                : model.sentence || 'Sanad is on it'
   const also = alsoChangedLine(model)
   const edits = handEditsSince(askId)
   const keepOpen = () => {

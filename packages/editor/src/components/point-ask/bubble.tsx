@@ -474,7 +474,7 @@ function BubbleView({
                   : undefined
               }
             >
-              <img alt="What Pascal will see" className="pa-thumb" src={bubble.crop.dataUrl} />
+              <img alt="What Sanad will see" className="pa-thumb" src={bubble.crop.dataUrl} />
               {bubble.crop.enriched?.segmented ? (
                 <span aria-hidden className="pa-thumb-mapbadge">
                   <i style={{ background: '#7dd3fc' }} />

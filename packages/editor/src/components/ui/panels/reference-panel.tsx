@@ -378,7 +378,7 @@ export function ReferencePanel() {
         <SliderControl
           label={
             <>
-              X<sub className="ml-[1px] text-[11px] opacity-70">{i18n._({ id: 'editor.panels.referencePanel.pos', message: 'pos' })}</sub>
+              X<sub className="ms-[1px] text-[11px] opacity-70">{i18n._({ id: 'editor.panels.referencePanel.pos', message: 'pos' })}</sub>
             </>
           }
           max={50}
@@ -396,7 +396,7 @@ export function ReferencePanel() {
         <SliderControl
           label={
             <>
-              Y<sub className="ml-[1px] text-[11px] opacity-70">{i18n._({ id: 'editor.panels.referencePanel.pos', message: 'pos' })}</sub>
+              Y<sub className="ms-[1px] text-[11px] opacity-70">{i18n._({ id: 'editor.panels.referencePanel.pos', message: 'pos' })}</sub>
             </>
           }
           max={50}
@@ -414,7 +414,7 @@ export function ReferencePanel() {
         <SliderControl
           label={
             <>
-              Z<sub className="ml-[1px] text-[11px] opacity-70">{i18n._({ id: 'editor.panels.referencePanel.pos', message: 'pos' })}</sub>
+              Z<sub className="ms-[1px] text-[11px] opacity-70">{i18n._({ id: 'editor.panels.referencePanel.pos', message: 'pos' })}</sub>
             </>
           }
           max={50}
@@ -435,7 +435,7 @@ export function ReferencePanel() {
         <SliderControl
           label={
             <>
-              Y<sub className="ml-[1px] text-[11px] opacity-70">{i18n._({ id: 'editor.panels.referencePanel.rot', message: 'rot' })}</sub>
+              Y<sub className="ms-[1px] text-[11px] opacity-70">{i18n._({ id: 'editor.panels.referencePanel.rot', message: 'rot' })}</sub>
             </>
           }
           max={180}
@@ -475,7 +475,7 @@ export function ReferencePanel() {
         <SliderControl
           label={
             <>
-              {i18n._({ id: 'editor.panels.referencePanel.xyz', message: 'XYZ' })}<sub className="ml-[1px] text-[11px] opacity-70">{i18n._({ id: 'editor.panels.referencePanel.scale', message: 'scale' })}</sub>
+              {i18n._({ id: 'editor.panels.referencePanel.xyz', message: 'XYZ' })}<sub className="ms-[1px] text-[11px] opacity-70">{i18n._({ id: 'editor.panels.referencePanel.scale', message: 'scale' })}</sub>
             </>
           }
           max={10}

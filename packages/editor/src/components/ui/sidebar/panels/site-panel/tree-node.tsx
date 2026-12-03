@@ -251,7 +251,7 @@ export const TreeNodeWrapper = forwardRef<HTMLDivElement, TreeNodeWrapperProps>(
       <div data-treenode-id={nodeId} ref={ref}>
         <div
           className={cn(
-            'group/row relative flex h-8 cursor-pointer select-none items-center border-border/50 border-r border-r-transparent border-b text-sm transition-all duration-200',
+            'group/row relative flex h-8 cursor-pointer select-none items-center border-border/50 border-e border-r-transparent border-b text-sm transition-all duration-200',
             isSelected
               ? 'border-r-3 border-r-white bg-accent/50 text-foreground'
               : isDropTarget

@@ -1,0 +1,742 @@
+diff --git a/apps/editor/components/assistant-panel.tsx b/apps/editor/components/assistant-panel.tsx
+--- a/apps/editor/components/assistant-panel.tsx
++++ b/apps/editor/components/assistant-panel.tsx
+@@ -8,2 +8,4 @@ import { extractPlan, type Plan, validatePlan } from '@/lib/agent-plan'
+ import { type ApplyHandle, applyPlan, currentFront, plotBuildable, previewFit, siteBounds, undoPlan, upperLevelMissing } from '@/lib/apply-plan'
++import { loadChatSettings, saveChatSettings } from '@/lib/chat-settings'
++import { ChatSettingsView } from './chat-settings-view'
+ import { SanadMark } from './sanad-mark'
+@@ -85,2 +87,4 @@ export function AssistantPanel() {
+   const [convs, setConvs] = useState<Conv[]>([])
++  const [view, setView] = useState<'chat' | 'settings'>('chat')
++  const [chatSettings, setChatSettings] = useState(() => loadChatSettings())
+   const [messages, setMessages] = useState<Msg[]>([])
+@@ -376,3 +380,3 @@ export function AssistantPanel() {
+       const isLayout = emptyPlan && mentions.length === 0 && attached.length === 0 && looksLikeLayoutRequest(text)
+-      if (isLayout && !answering && intakeEnabled() && !intakeGo.current) {
++      if (isLayout && !answering && intakeEnabled() && chatSettings.intake && !intakeGo.current) {
+         setIntake({ newConversation })
+@@ -493,2 +497,8 @@ export function AssistantPanel() {
+ 
++  const removeConv = async (id: string) => {
++    if (!projectId) return
++    await fetch(`/api/agent/chat?projectId=${projectId}&conversationId=${id}`, { method: 'DELETE' })
++    await load(projectId, conv?.id === id ? undefined : conv?.id)
++  }
++
+   const startNew = () => {
+@@ -545,35 +555,15 @@ export function AssistantPanel() {
+         </span>
+-        {convs.length > 1 ? (
+-          <select
+-            aria-label={t.history}
+-            className="max-w-[7rem] rounded-lg border border-border bg-background px-1.5 py-1 text-xs"
+-            onChange={(e) => projectId && void load(projectId, e.target.value)}
+-            value={conv?.id ?? ''}
+-          >
+-            {convs.map((c) => (
+-              <option key={c.id} value={c.id}>
+-                {c.title}
+-              </option>
+-            ))}
+-          </select>
+-        ) : null}
+-        <select
+-          aria-label={ar ? 'الموديل' : 'Model'}
+-          className="min-w-0 max-w-full flex-1 basis-32 rounded-lg border border-border bg-background px-1.5 py-1 text-xs @sm:max-w-[12rem] @sm:flex-none"
+-          dir="ltr"
+-          onChange={(e) => pickModel(e.target.value)}
+-          title={ar ? 'اختيار الموديل يدويًا' : 'Pick the model manually'}
+-          value={modelChoice}
++        <button
++          aria-label={ar ? '\u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0633\u0646\u062f' : 'Sanad settings'}
++          aria-pressed={view === 'settings'}
++          className={`${iconBtn} ${view === 'settings' ? 'bg-accent text-foreground' : ''}`}
++          onClick={() => setView((v) => (v === 'settings' ? 'chat' : 'settings'))}
++          title={ar ? '\u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0633\u0646\u062f' : 'Sanad settings'}
++          type="button"
+         >
+-          <option value="">
+-            {(ar ? 'تلقائي' : 'Auto') + (serverModel ? ` · ${serverModel}` : '')}
+-          </option>
+-          {modelList
+-            .filter((m) => m !== serverModel)
+-            .map((m) => (
+-              <option key={m} value={m}>
+-                {m}
+-              </option>
+-            ))}
+-        </select>
++          <svg aria-hidden="true" fill="none" height="14" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24" width="14">
++            <circle cx="12" cy="12" r="3" />
++            <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
++          </svg>
++        </button>
+         {conv ? (
+@@ -591,2 +581,29 @@ export function AssistantPanel() {
+       </div>
++      {view === 'settings' ? (
++        <ChatSettingsView
++          ar={ar}
++          convs={convs}
++          currentId={conv?.id ?? null}
++          modelChoice={modelChoice}
++          modelList={modelList}
++          onClose={() => setView('chat')}
++          onDeleteConv={(id) => void removeConv(id)}
++          onNew={() => {
++            startNew()
++            setView('chat')
++          }}
++          onOpenConv={(id) => {
++            if (projectId) void load(projectId, id)
++            setView('chat')
++          }}
++          onPickModel={pickModel}
++          onSettings={(next) => {
++            setChatSettings(next)
++            saveChatSettings(next)
++          }}
++          serverModel={serverModel}
++          settings={chatSettings}
++        />
++      ) : (
++        <>
+       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
+@@ -819,3 +836,3 @@ export function AssistantPanel() {
+             </button>
+-            {uiFlag('uploads') && projectId ? (
++            {uiFlag('uploads') && projectId && chatSettings.attachments ? (
+               <>
+@@ -867,2 +884,4 @@ export function AssistantPanel() {
+       </form>
++        </>
++      )}
+     </div>
+diff --git a/apps/editor/components/chat-settings-view.tsx b/apps/editor/components/chat-settings-view.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/components/chat-settings-view.tsx
+@@ -0,0 +1,133 @@
++'use client'
++
++import type { ChatSettings } from '@/lib/chat-settings'
++
++type Conv = { id: string; title: string }
++
++/** The chat's settings page. It opens in the chat area: model, what the agent may do, and the conversation history. */
++export function ChatSettingsView(props: {
++  ar: boolean
++  settings: ChatSettings
++  onSettings: (s: ChatSettings) => void
++  modelChoice: string
++  serverModel: string | null
++  modelList: string[]
++  onPickModel: (m: string) => void
++  convs: Conv[]
++  currentId: string | null
++  onOpenConv: (id: string) => void
++  onDeleteConv: (id: string) => void
++  onNew: () => void
++  onClose: () => void
++}) {
++  const { ar } = props
++  const L = ar
++    ? {
++        title: '\u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0633\u0646\u062f',
++        back: '\u0631\u062c\u0648\u0639 \u0644\u0644\u0645\u062d\u0627\u062f\u062b\u0629',
++        model: '\u0627\u0644\u0645\u0648\u062f\u064a\u0644',
++        auto: '\u062a\u0644\u0642\u0627\u0626\u064a',
++        perms: '\u0645\u0627 \u064a\u064f\u0633\u0645\u062d \u0644\u0633\u0646\u062f \u0628\u0647',
++        intake: '\u0623\u0633\u0626\u0644\u0629 \u0627\u0644\u0628\u062f\u0627\u064a\u0629 \u0642\u0628\u0644 \u0643\u0644 \u062a\u0635\u0645\u064a\u0645',
++        attach: '\u0642\u0628\u0648\u0644 \u0627\u0644\u0635\u0648\u0631 \u0648\u0645\u0644\u0641\u0627\u062a PDF \u0641\u064a \u0627\u0644\u0631\u0633\u0627\u0626\u0644',
++        note: '\u0633\u0646\u062f \u0644\u0627 \u064a\u0639\u062f\u0651\u0644 \u0627\u0644\u0645\u062e\u0637\u0637 \u062f\u0648\u0646 \u0636\u063a\u0637\u0643 \u0639\u0644\u0649 \u0632\u0631 \u0627\u0644\u062a\u0637\u0628\u064a\u0642. \u0647\u0630\u0627 \u062b\u0627\u0628\u062a \u0648\u0644\u064a\u0633 \u062e\u064a\u0627\u0631\u0627\u064b.',
++        history: '\u0633\u062c\u0644 \u0627\u0644\u0645\u062d\u0627\u062f\u062b\u0627\u062a',
++        none: '\u0644\u0627 \u062a\u0648\u062c\u062f \u0645\u062d\u0627\u062f\u062b\u0627\u062a \u0628\u0639\u062f.',
++        fresh: '\u0645\u062d\u0627\u062f\u062b\u0629 \u062c\u062f\u064a\u062f\u0629',
++        del: '\u062d\u0630\u0641',
++      }
++    : {
++        title: 'Sanad settings',
++        back: 'Back to chat',
++        model: 'Model',
++        auto: 'Auto',
++        perms: 'What Sanad may do',
++        intake: 'Opening questions before every design',
++        attach: 'Accept images and PDFs in messages',
++        note: 'Sanad never changes the plan without you pressing Apply. That is fixed, not a switch.',
++        history: 'Conversation history',
++        none: 'No conversations yet.',
++        fresh: 'New conversation',
++        del: 'Delete',
++      }
++  const box = 'rounded-xl border border-border bg-card p-3'
++  const toggle = (on: boolean) => (
++    <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${on ? 'bg-primary' : 'bg-border'}`}>
++      <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${on ? 'start-[1.125rem]' : 'start-0.5'}`} />
++    </span>
++  )
++  return (
++    <div className="min-h-0 flex-1 space-y-3 overflow-y-auto" dir={ar ? 'rtl' : 'ltr'}>
++      <div className="flex items-center justify-between gap-2">
++        <span className="font-semibold">{L.title}</span>
++        <button className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-accent" onClick={props.onClose} type="button">
++          {L.back}
++        </button>
++      </div>
++      <div className={box}>
++        <div className="mb-1.5 font-medium text-xs">{L.model}</div>
++        <select
++          className="w-full min-w-0 rounded-lg border border-border bg-background px-2 py-1.5 text-xs"
++          dir="ltr"
++          onChange={(e) => props.onPickModel(e.target.value)}
++          value={props.modelChoice}
++        >
++          <option value="">{L.auto + (props.serverModel ? ` \u00b7 ${props.serverModel}` : '')}</option>
++          {props.modelList
++            .filter((m) => m !== props.serverModel)
++            .map((m) => (
++              <option key={m} value={m}>
++                {m}
++              </option>
++            ))}
++        </select>
++      </div>
++      <div className={box}>
++        <div className="mb-2 font-medium text-xs">{L.perms}</div>
++        <div className="space-y-2.5 text-xs">
++          <button className="flex w-full items-center justify-between gap-3 text-start" onClick={() => props.onSettings({ ...props.settings, intake: !props.settings.intake })} type="button">
++            <span>{L.intake}</span>
++            {toggle(props.settings.intake)}
++          </button>
++          <button className="flex w-full items-center justify-between gap-3 text-start" onClick={() => props.onSettings({ ...props.settings, attachments: !props.settings.attachments })} type="button">
++            <span>{L.attach}</span>
++            {toggle(props.settings.attachments)}
++          </button>
++        </div>
++        <p className="mt-2.5 text-muted-foreground text-xs">{L.note}</p>
++      </div>
++      <div className={box}>
++        <div className="mb-2 flex items-center justify-between gap-2">
++          <span className="font-medium text-xs">{L.history}</span>
++          <button className="rounded-lg border border-border px-2 py-0.5 text-xs hover:bg-accent" onClick={props.onNew} type="button">
++            {L.fresh}
++          </button>
++        </div>
++        {props.convs.length === 0 ? <div className="text-muted-foreground text-xs">{L.none}</div> : null}
++        <ul className="space-y-1">
++          {props.convs.map((c) => (
++            <li className="flex items-center gap-1" key={c.id}>
++              <button
++                className={`min-w-0 flex-1 truncate rounded-lg px-2 py-1.5 text-start text-xs hover:bg-accent ${c.id === props.currentId ? 'bg-accent' : ''}`}
++                dir="auto"
++                onClick={() => props.onOpenConv(c.id)}
++                type="button"
++              >
++                {c.title}
++              </button>
++              <button
++                aria-label={L.del}
++                className="shrink-0 rounded-lg px-2 py-1 text-muted-foreground text-xs hover:bg-accent hover:text-foreground"
++                onClick={() => props.onDeleteConv(c.id)}
++                title={L.del}
++                type="button"
++              >
++                {'\u00d7'}
++              </button>
++            </li>
++          ))}
++        </ul>
++      </div>
++    </div>
++  )
++}
+diff --git a/apps/editor/components/design-intake-card.tsx b/apps/editor/components/design-intake-card.tsx
+--- a/apps/editor/components/design-intake-card.tsx
++++ b/apps/editor/components/design-intake-card.tsx
+@@ -5,3 +5,3 @@ import { currentFront, plotInfo } from '@/lib/apply-plan'
+ import { composeFacts, type IntakeAnswers, INTAKE_QUESTIONS, loadIntake, saveIntake } from '@/lib/design-intake'
+-import { PlotDimsOverlay } from './plot-dims'
++import { PlotDimsMode } from './plot-dims'
+ import { PlotCard } from './plot-card'
+@@ -30,3 +30,3 @@ export function DesignIntakeCard({ ar, onStart, onSkip }: { ar: boolean; onStart
+     <div className="@container rounded-xl border border-border bg-card p-3 text-xs" dir={ar ? 'rtl' : 'ltr'} lang={ar ? 'ar' : 'en'}>
+-      {hasPlot && step === 'plot' ? <PlotDimsOverlay ar={ar} /> : null}
++      {hasPlot && step === 'plot' ? <PlotDimsMode /> : null}
+       <div className="mb-2 flex items-center justify-between gap-2">
+diff --git a/apps/editor/components/plot-card.tsx b/apps/editor/components/plot-card.tsx
+--- a/apps/editor/components/plot-card.tsx
++++ b/apps/editor/components/plot-card.tsx
+@@ -96,3 +96,5 @@ export function PlotCard({ ar }: { ar: boolean }) {
+       <div className="mt-1 text-muted-foreground">
+-        {ar ? `\u0645\u0633\u0627\u062d\u0629 \u0627\u0644\u0642\u0637\u0639\u0629: ${Math.round(polyArea(info.points))} m2. \u0627\u0643\u062a\u0628 \u0627\u0644\u0623\u0628\u0639\u0627\u062f \u0641\u064a \u0627\u0644\u0644\u0648\u062d\u0629 \u0641\u064a \u0627\u0644\u0645\u0631\u0628\u0639 \u0641\u0648\u0642 \u0627\u0644\u0644\u0648\u062d\u0629.` : `Plot area: ${Math.round(polyArea(info.points))} m2. Type the dimensions in the box over the canvas.`}
++        {ar
++          ? `\u0645\u0633\u0627\u062d\u0629 \u0627\u0644\u0642\u0637\u0639\u0629: ${Math.round(polyArea(info.points))} m2. \u0627\u0636\u063a\u0637 \u0639\u0644\u0649 \u0631\u0642\u0645 \u0623\u064a \u062d\u0627\u0641\u0629 \u0641\u064a \u0627\u0644\u0645\u062e\u0637\u0637 (\u0639\u0631\u0636 \u0627\u0644\u0645\u0633\u0642\u0637) \u0644\u062a\u0643\u062a\u0628 \u0637\u0648\u0644\u0647\u0627.`
++          : `Plot area: ${Math.round(polyArea(info.points))} m2. Click the number on any edge in the plan view to type its length.`}
+       </div>
+diff --git a/apps/editor/components/plot-dims.tsx b/apps/editor/components/plot-dims.tsx
+--- a/apps/editor/components/plot-dims.tsx
++++ b/apps/editor/components/plot-dims.tsx
+@@ -2,87 +2,16 @@
+ 
+-import { useScene } from '@pascal-app/core'
+-import { useEffect, useState } from 'react'
+-import { createPortal } from 'react-dom'
+-import { plotInfo } from '@/lib/apply-plan'
+-import { centroid, edgeLengths, isRectangle, rectPoints, setEdgeLength } from '@/lib/plot-edit'
+-import { polyArea } from '@/lib/plot'
++import { useEffect } from 'react'
+ 
+ /**
+- * Typed plot dimensions, drawn over the canvas while the plot step is open. Width x depth rewrites a
+- * rectangular plot; for any shape each edge length can be typed (the next corner moves along the edge).
+- * It edits the same site polygon as dragging does, in one undo step each.
++ * Switches typed plot dimensions on for the drawing while the plot step is open: the edge labels of
++ * the plot become clickable and take a typed length (see site-dim-input.tsx in the editor package).
++ * Shows nothing itself.
+  */
+-export function PlotDimsOverlay({ ar }: { ar: boolean }) {
+-  useScene((s) => s.nodes) // redraw when the plot is dragged
+-  const [mounted, setMounted] = useState(false)
+-  useEffect(() => setMounted(true), [])
+-  const info = plotInfo()
+-  if (!mounted || !info) return null
+-  const pts = info.points
+-  const rect = isRectangle(pts)
+-  const xs = pts.map((p) => p[0])
+-  const zs = pts.map((p) => p[1])
+-  const w = Math.max(...xs) - Math.min(...xs)
+-  const d = Math.max(...zs) - Math.min(...zs)
+-  const write = (next: typeof pts | null) => {
+-    if (!next) return
+-    useScene.getState().updateNode(info.siteId as never, { polygon: { type: 'polygon', points: next } } as never)
+-  }
+-  const lens = edgeLengths(pts)
+-  return createPortal(
+-    <div
+-      className="pointer-events-auto fixed top-20 left-4 z-40 max-h-[60dvh] w-56 overflow-y-auto rounded-xl border border-border bg-background/95 p-2.5 text-xs shadow-lg"
+-      dir={ar ? 'rtl' : 'ltr'}
+-      lang={ar ? 'ar' : 'en'}
+-    >
+-      <div className="mb-1.5 font-medium">{ar ? '\u0623\u0628\u0639\u0627\u062f \u0627\u0644\u0642\u0637\u0639\u0629 (\u0645)' : 'Plot dimensions (m)'}</div>
+-      {rect ? (
+-        <div className="mb-2 flex items-center gap-1.5">
+-          <Num label={ar ? '\u0627\u0644\u0639\u0631\u0636' : 'Width'} onCommit={(v) => { const c = centroid(pts); write(v >= 3 && v <= 500 ? rectPoints(c[0], c[1], v, d) : null) }} value={w} />
+-          <span className="text-muted-foreground">x</span>
+-          <Num label={ar ? '\u0627\u0644\u0639\u0645\u0642' : 'Depth'} onCommit={(v) => { const c = centroid(pts); write(v >= 3 && v <= 500 ? rectPoints(c[0], c[1], w, v) : null) }} value={d} />
+-        </div>
+-      ) : null}
+-      <div className="space-y-1">
+-        {(rect ? [] : lens).map((len, i) => (
+-          <div className="flex items-center justify-between gap-2" key={`${pts[i]?.[0]}-${pts[i]?.[1]}-${i}`}>
+-            <span className="text-muted-foreground">{ar ? `\u062d\u0627\u0641\u0629 ${i + 1}` : `Edge ${i + 1}`}</span>
+-            <Num onCommit={(v) => write(setEdgeLength(pts, i, v))} value={len} />
+-          </div>
+-        ))}
+-      </div>
+-      <div className="mt-1.5 text-muted-foreground">
+-        {ar ? '\u0627\u0644\u0645\u0633\u0627\u062d\u0629' : 'Area'}: {Math.round(polyArea(pts))} m2
+-      </div>
+-    </div>,
+-    document.body,
+-  )
+-}
+-
+-function Num({ value, onCommit, label }: { value: number; onCommit: (v: number) => void; label?: string }) {
+-  const shown = (Math.round(value * 100) / 100).toString()
+-  const [text, setText] = useState<string | null>(null)
+-  const commit = () => {
+-    if (text === null) return
+-    const v = Number(text.replace(',', '.'))
+-    setText(null)
+-    if (Number.isFinite(v) && Math.abs(v - value) > 0.004) onCommit(v)
+-  }
+-  return (
+-    <label className="flex items-center gap-1">
+-      {label ? <span className="text-muted-foreground">{label}</span> : null}
+-      <input
+-        className="w-16 rounded-lg border border-border bg-transparent px-1.5 py-0.5"
+-        dir="ltr"
+-        inputMode="decimal"
+-        onBlur={commit}
+-        onChange={(e) => setText(e.target.value)}
+-        onKeyDown={(e) => {
+-          if (e.key === 'Enter') commit()
+-          if (e.key === 'Escape') setText(null)
+-        }}
+-        value={text ?? shown}
+-      />
+-    </label>
+-  )
++export function PlotDimsMode() {
++  useEffect(() => {
++    const send = (on: boolean) => window.dispatchEvent(new CustomEvent('planify-plot-dims', { detail: { on } }))
++    send(true)
++    return () => send(false)
++  }, [])
++  return null
+ }
+diff --git a/apps/editor/components/uploads-button.tsx b/apps/editor/components/uploads-button.tsx
+--- a/apps/editor/components/uploads-button.tsx
++++ b/apps/editor/components/uploads-button.tsx
+@@ -4,3 +4,3 @@ import { useLocale } from '@pascal-app/core'
+ import { uiFlag } from '@pascal-app/editor'
+-import { useCallback, useEffect, useRef, useState } from 'react'
++import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react'
+ import { createPortal } from 'react-dom'
+@@ -15,2 +15,12 @@ import {
+ 
++/** The panel docks against the side menu, full height, like the tool panels. */
++function dock(): CSSProperties {
++  const nav = document.querySelector('[data-surface="icon-rail"]')?.getBoundingClientRect()
++  if (!nav) return { top: 64, insetInlineStart: 192, maxHeight: '60dvh' }
++  const rtl = document.documentElement.dir === 'rtl' || getComputedStyle(document.body).direction === 'rtl'
++  return rtl
++    ? { top: nav.top, height: nav.height, right: window.innerWidth - nav.left }
++    : { top: nav.top, height: nav.height, left: nav.right }
++}
++
+ function projectIdFromPath(): string | null {
+@@ -113,3 +123,4 @@ export function UploadsButton() {
+           ref={panel}
+-          className="fixed start-48 top-16 z-50 flex max-h-[min(60dvh,28rem)] w-[min(20rem,calc(100vw-1.5rem))] flex-col gap-2 rounded-2xl border border-border bg-popover p-3 text-popover-foreground text-sm shadow-2xl"
++          className="fixed z-50 flex w-[min(20rem,calc(100vw-4rem))] flex-col gap-2 border-border border-x bg-sidebar p-3 text-foreground text-sm shadow-2xl"
++          style={dock()}
+           dir={ar ? 'rtl' : 'ltr'}
+diff --git a/apps/editor/lib/chat-settings.ts b/apps/editor/lib/chat-settings.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/chat-settings.ts
+@@ -0,0 +1,31 @@
++// The chat's own settings, saved on this device. Each switch here is read by the chat itself.
++export type ChatSettings = {
++  /** Ask the opening questions (plot, floors, rooms...) before a design run. */
++  intake: boolean
++  /** Allow attaching images and PDFs to a message. */
++  attachments: boolean
++}
++
++const KEY = 'planify.chat.settings.v1'
++export const DEFAULT_CHAT_SETTINGS: ChatSettings = { intake: true, attachments: true }
++
++export function loadChatSettings(): ChatSettings {
++  try {
++    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(KEY) : null
++    const saved = raw ? (JSON.parse(raw) as Partial<ChatSettings>) : {}
++    return {
++      intake: typeof saved.intake === 'boolean' ? saved.intake : DEFAULT_CHAT_SETTINGS.intake,
++      attachments: typeof saved.attachments === 'boolean' ? saved.attachments : DEFAULT_CHAT_SETTINGS.attachments,
++    }
++  } catch {
++    return { ...DEFAULT_CHAT_SETTINGS }
++  }
++}
++
++export function saveChatSettings(s: ChatSettings): void {
++  try {
++    localStorage.setItem(KEY, JSON.stringify(s))
++  } catch {
++    // Storage can be blocked: the defaults apply next time.
++  }
++}
+diff --git a/apps/editor/lib/plot-edit.ts b/apps/editor/lib/plot-edit.ts
+deleted file mode 100644
+--- a/apps/editor/lib/plot-edit.ts
++++ /dev/null
+@@ -1,49 +0,0 @@
+-// Typed plot dimensions: pure helpers. The plot is the site polygon, points [x, z] in metres.
+-import type { Pt } from './plot'
+-
+-const r2 = (v: number) => Math.round(v * 100) / 100
+-
+-export const MIN_EDGE_M = 3
+-export const MAX_EDGE_M = 500
+-
+-/** A rectangle of width x depth around (cx, cz), corners in the same order as the default plot. */
+-export function rectPoints(cx: number, cz: number, width: number, depth: number): Pt[] {
+-  const hw = width / 2
+-  const hd = depth / 2
+-  return [
+-    [r2(cx - hw), r2(cz - hd)],
+-    [r2(cx + hw), r2(cz - hd)],
+-    [r2(cx + hw), r2(cz + hd)],
+-    [r2(cx - hw), r2(cz + hd)],
+-  ]
+-}
+-
+-export const edgeLengths = (p: Pt[]): number[] =>
+-  p.map((a, i) => {
+-    const b = p[(i + 1) % p.length] as Pt
+-    return Math.hypot(b[0] - a[0], b[1] - a[1])
+-  })
+-
+-/** Sets edge i (point i to point i+1) to a length by moving point i+1 along the edge. Null when the number is not usable. */
+-export function setEdgeLength(p: Pt[], i: number, len: number): Pt[] | null {
+-  if (!(len >= MIN_EDGE_M && len <= MAX_EDGE_M) || i < 0 || i >= p.length) return null
+-  const a = p[i] as Pt
+-  const j = (i + 1) % p.length
+-  const b = p[j] as Pt
+-  const cur = Math.hypot(b[0] - a[0], b[1] - a[1])
+-  if (cur < 1e-6) return null
+-  const k = len / cur
+-  const next = p.map((q) => [q[0], q[1]] as Pt)
+-  next[j] = [r2(a[0] + (b[0] - a[0]) * k), r2(a[1] + (b[1] - a[1]) * k)]
+-  return next
+-}
+-
+-export const isRectangle = (p: Pt[]): boolean => {
+-  if (p.length !== 4) return false
+-  const e = 0.01
+-  const [a, b, c, d] = p as [Pt, Pt, Pt, Pt]
+-  const axis = (u: Pt, v: Pt) => Math.abs(u[0] - v[0]) < e || Math.abs(u[1] - v[1]) < e
+-  return axis(a, b) && axis(b, c) && axis(c, d) && axis(d, a)
+-}
+-
+-export const centroid = (p: Pt[]): Pt => [p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length]
+diff --git a/packages/editor/src/components/editor/floorplan-panel.tsx b/packages/editor/src/components/editor/floorplan-panel.tsx
+--- a/packages/editor/src/components/editor/floorplan-panel.tsx
++++ b/packages/editor/src/components/editor/floorplan-panel.tsx
+@@ -321,2 +321,3 @@ import { useFloorplanSceneData } from './use-floorplan-scene-data'
+ import { sceneSpan } from './views/scene-region'
++import { SiteDimInput, type SiteDimTarget, useSiteDimMode } from './site-dim-input'
+ 
+@@ -3808,3 +3809,5 @@ const FloorplanSiteEdgeLabelLayer = memo(function FloorplanSiteEdgeLabelLayer({
+   const metricNotation = useViewer((state) => state.metricNotation)
+-  if (!(shouldShow && sitePolygon && sitePolygon.polygon.length >= 2)) {
++  const dimMode = useSiteDimMode()
++  const [dimEdit, setDimEdit] = useState<SiteDimTarget | null>(null)
++  if (!((shouldShow || dimMode) && sitePolygon && sitePolygon.polygon.length >= 2)) {
+     return null
+@@ -3874,3 +3877,4 @@ const FloorplanSiteEdgeLabelLayer = memo(function FloorplanSiteEdgeLabelLayer({
+   return (
+-    <g pointerEvents="none">
++    <g pointerEvents={dimMode ? 'auto' : 'none'}>
++      {dimEdit ? <SiteDimInput onClose={() => setDimEdit(null)} target={dimEdit} /> : null}
+       {edges.map(({ edgeIndex, height, label, labelAngleDeg, labelX, labelY, width }) => (
+@@ -3878,2 +3882,20 @@ const FloorplanSiteEdgeLabelLayer = memo(function FloorplanSiteEdgeLabelLayer({
+           key={`site-edge-label-${edgeIndex}`}
++          onPointerDown={
++            dimMode
++              ? (event) => {
++                  event.stopPropagation()
++                  event.preventDefault()
++                  const box = event.currentTarget.getBoundingClientRect()
++                  const a = sitePolygon.polygon[edgeIndex]
++                  const b = sitePolygon.polygon[(edgeIndex + 1) % sitePolygon.polygon.length]
++                  setDimEdit({
++                    siteId: sitePolygon.site.id,
++                    edgeIndex,
++                    length: a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0,
++                    rect: { left: box.left, top: box.top, width: box.width, height: box.height },
++                  })
++                }
++              : undefined
++          }
++          style={dimMode ? { cursor: 'text' } : undefined}
+           transform={`translate(${labelX} ${labelY}) rotate(${labelAngleDeg})`}
+diff --git a/packages/editor/src/components/editor/site-dim-input.tsx b/packages/editor/src/components/editor/site-dim-input.tsx
+new file mode 100644
+--- /dev/null
++++ b/packages/editor/src/components/editor/site-dim-input.tsx
+@@ -0,0 +1,105 @@
++'use client'
++
++import { useScene } from '@pascal-app/core'
++import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
++import { createPortal } from 'react-dom'
++
++/**
++ * Typed plot dimensions on the drawing (Planify). While the opening "plot" step is open, the edge
++ * labels of the plot are clickable; clicking one opens an input right on that label. Typing a length
++ * and pressing Enter moves the plot corner(s) so that edge has that length. The step switches this on
++ * and off with a window event.
++ */
++export const SITE_DIM_EVENT = 'planify-plot-dims'
++
++let dimOn = false
++const subs = new Set<() => void>()
++if (typeof window !== 'undefined') {
++  window.addEventListener(SITE_DIM_EVENT, (e) => {
++    dimOn = Boolean((e as CustomEvent).detail?.on)
++    for (const f of subs) f()
++  })
++}
++
++export function useSiteDimMode(): boolean {
++  return useSyncExternalStore(
++    (cb) => {
++      subs.add(cb)
++      return () => {
++        subs.delete(cb)
++      }
++    },
++    () => dimOn,
++    () => false,
++  )
++}
++
++const r2 = (v: number) => Math.round(v * 100) / 100
++type Pt = [number, number]
++
++function isAxisRect(p: Pt[]): boolean {
++  if (p.length !== 4) return false
++  const e = 0.01
++  const axis = (a: Pt, b: Pt) => Math.abs(a[0] - b[0]) < e || Math.abs(a[1] - b[1]) < e
++  return axis(p[0] as Pt, p[1] as Pt) && axis(p[1] as Pt, p[2] as Pt) && axis(p[2] as Pt, p[3] as Pt) && axis(p[3] as Pt, p[0] as Pt)
++}
++
++/** Sets edge i of the site polygon to len metres. A rectangle stays a rectangle; other shapes move the next corner. */
++export function applySiteEdgeLength(siteId: string, edgeIndex: number, len: number): boolean {
++  if (!(len >= 3 && len <= 500)) return false
++  const node = useScene.getState().nodes[siteId as never] as { polygon?: { points?: number[][] } } | undefined
++  const pts = (node?.polygon?.points ?? []).map((p) => [p[0] as number, p[1] as number] as Pt)
++  if (pts.length < 3 || edgeIndex < 0 || edgeIndex >= pts.length) return false
++  const n = pts.length
++  const a = pts[edgeIndex] as Pt
++  const j = (edgeIndex + 1) % n
++  const b = pts[j] as Pt
++  const cur = Math.hypot(b[0] - a[0], b[1] - a[1])
++  if (cur < 1e-6) return false
++  const dx = ((b[0] - a[0]) / cur) * (len - cur)
++  const dz = ((b[1] - a[1]) / cur) * (len - cur)
++  const next = pts.map((p) => [p[0], p[1]] as Pt)
++  const move = (k: number) => {
++    const q = next[k] as Pt
++    next[k] = [r2(q[0] + dx), r2(q[1] + dz)]
++  }
++  move(j)
++  if (isAxisRect(pts)) move((j + 1) % n)
++  useScene.getState().updateNode(siteId as never, { polygon: { type: 'polygon', points: next } } as never)
++  return true
++}
++
++export type SiteDimTarget = { siteId: string; edgeIndex: number; length: number; rect: { left: number; top: number; width: number; height: number } }
++
++export function SiteDimInput({ target, onClose }: { target: SiteDimTarget; onClose: () => void }) {
++  const [text, setText] = useState(String(r2(target.length)))
++  const ref = useRef<HTMLInputElement>(null)
++  useEffect(() => {
++    ref.current?.focus()
++    ref.current?.select()
++  }, [])
++  const commit = () => {
++    const v = Number(text.replace(',', '.'))
++    if (Number.isFinite(v) && Math.abs(v - target.length) > 0.004) applySiteEdgeLength(target.siteId, target.edgeIndex, v)
++    onClose()
++  }
++  const w = Math.max(72, target.rect.width)
++  return createPortal(
++    <input
++      className="fixed z-50 rounded-md border border-primary bg-background px-1.5 py-0.5 text-center font-bold font-mono text-foreground text-xs shadow-lg outline-none"
++      dir="ltr"
++      inputMode="decimal"
++      onBlur={commit}
++      onChange={(e) => setText(e.target.value)}
++      onKeyDown={(e) => {
++        e.stopPropagation()
++        if (e.key === 'Enter') commit()
++        if (e.key === 'Escape') onClose()
++      }}
++      ref={ref}
++      style={{ left: target.rect.left + target.rect.width / 2 - w / 2, top: target.rect.top + target.rect.height / 2 - 12, width: w }}
++      value={text}
++    />,
++    document.body,
++  )
++}
+diff --git a/packages/editor/src/components/ui/sidebar/tab-bar.tsx b/packages/editor/src/components/ui/sidebar/tab-bar.tsx
+--- a/packages/editor/src/components/ui/sidebar/tab-bar.tsx
++++ b/packages/editor/src/components/ui/sidebar/tab-bar.tsx
+@@ -2,3 +2,3 @@
+ 
+-import { usePascalI18n } from '@pascal-app/core'
++import { useLocale, usePascalI18n } from '@pascal-app/core'
+ import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+@@ -106,2 +106,3 @@ export function SideMenu({
+   const i18n = usePascalI18n()
++  const arabic = useLocale().startsWith('ar')
+   const contentId = useId()
+@@ -112,4 +113,6 @@ export function SideMenu({
+   const groups: { section?: string; tabs: SidebarTab[] }[] = []
++  // Planify: the assistant (Sanad) stands alone at the bottom of the menu, not among the tools.
++  const sanad = tabs.find((t) => t.id === 'assistant')
+   for (const tab of tabs) {
+-    if (tab.menuParent) continue
++    if (tab.menuParent || tab.id === 'assistant') continue
+     const group = groups.find((g) => g.section === tab.section)
+@@ -120,2 +123,30 @@ export function SideMenu({
+ 
++    const renderTab = (tab: SidebarTab, labelOverride?: string) => {
++              const showActive = litTab === tab.id && (!collapsed || tab.noPanel === true)
++              return (
++                <button
++                  aria-label={labelOverride ?? tab.label}
++                  aria-pressed={showActive}
++                  className={cn(
++                    'group flex h-9 w-full shrink-0 items-center gap-2 rounded-xl px-1.5 transition-colors duration-200 [&_img]:transition-[opacity,filter] [&_img]:duration-200',
++                    showActive
++                      ? 'bg-sidebar-accent text-foreground shadow-sm [&_img]:opacity-100 [&_img]:grayscale-0'
++                      : 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground [&_img]:opacity-60 [&_img]:grayscale hover:[&_img]:opacity-100 hover:[&_img]:grayscale-0',
++                  )}
++                  key={tab.id}
++                  onClick={() => {
++                    triggerSFX('sfx:menu-click')
++                    onTabClick(tab.id)
++                  }}
++                  onMouseEnter={() => triggerSFX('sfx:menu-hover')}
++                  type="button"
++                >
++                  <span className="flex size-7 shrink-0 items-center justify-center [&_img]:max-h-7 [&_img]:max-w-7">
++                    {tab.icon ?? tab.label.charAt(0)}
++                  </span>
++                  <span className="truncate font-medium text-sm">{labelOverride ?? tab.label}</span>
++                </button>
++              )
++    }
++
+   return (
+@@ -124,3 +155,3 @@ export function SideMenu({
+         'flex h-full shrink-0 flex-col border-border/50 border-e',
+-        menuHidden ? 'w-12' : 'w-44',
++        menuHidden ? 'w-12' : 'w-36',
+       )}
+@@ -159,31 +190,6 @@ export function SideMenu({
+             ) : null}
+-            {group.tabs.map((tab) => {
+-              const showActive = litTab === tab.id && (!collapsed || tab.noPanel === true)
+-              return (
+-                <button
+-                  aria-label={tab.label}
+-                  aria-pressed={showActive}
+-                  className={cn(
+-                    'group flex h-9 w-full shrink-0 items-center gap-2 rounded-xl px-1.5 transition-colors duration-200 [&_img]:transition-[opacity,filter] [&_img]:duration-200',
+-                    showActive
+-                      ? 'bg-sidebar-accent text-foreground shadow-sm [&_img]:opacity-100 [&_img]:grayscale-0'
+-                      : 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground [&_img]:opacity-60 [&_img]:grayscale hover:[&_img]:opacity-100 hover:[&_img]:grayscale-0',
+-                  )}
+-                  key={tab.id}
+-                  onClick={() => {
+-                    triggerSFX('sfx:menu-click')
+-                    onTabClick(tab.id)
+-                  }}
+-                  onMouseEnter={() => triggerSFX('sfx:menu-hover')}
+-                  type="button"
+-                >
+-                  <span className="flex size-7 shrink-0 items-center justify-center [&_img]:max-h-7 [&_img]:max-w-7">
+-                    {tab.icon ?? tab.label.charAt(0)}
+-                  </span>
+-                  <span className="truncate font-medium text-sm">{tab.label}</span>
+-                </button>
+-              )
+-            })}
++            {group.tabs.map((tab) => renderTab(tab))}
+           </div>
+         ))}
++        <div aria-hidden className="mx-1 h-px shrink-0 bg-border/50" />
+         <UploadsMenuEntry />
+@@ -191,2 +197,5 @@ export function SideMenu({
+       </div>
++      {sanad && !menuHidden ? (
++        <div className="shrink-0 border-border/50 border-t p-2">{renderTab(sanad, arabic ? '\u0633\u0646\u062f' : 'Sanad')}</div>
++      ) : null}
+     </nav>

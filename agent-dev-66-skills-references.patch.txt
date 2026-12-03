@@ -1,0 +1,1022 @@
+diff --git a/apps/editor/lib/design-references.selftest.ts b/apps/editor/lib/design-references.selftest.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-references.selftest.ts
+@@ -0,0 +1,37 @@
++// Self-test for reference plans. Run: bun run apps/editor/lib/design-references.selftest.ts
++import { LEVEL_TOOLS, TOOL_SPECS } from './design-tools'
++import { listReferences, loadReference } from './design-references'
++import { REFERENCES } from './references'
++
++declare const process: { exit: (code: number) => void }
++let failed = 0
++const check = (name: string, ok: boolean, extra = '') => {
++  if (!ok) failed++
++  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`)
++}
++check('two references', REFERENCES.length === 2)
++check('list matches data', listReferences().length === REFERENCES.length)
++check('unknown id gives null', loadReference('nope') === null)
++for (const r of REFERENCES) {
++  check(`${r.id}: schema`, r.schema === 'planify-reference/1')
++  check(`${r.id}: permission is recorded as the user's statement`, /stated/.test(r.source.permission))
++  for (const f of r.floors) for (const x of f.rooms) {
++    const [a, b, c, d] = x.rect
++    check(`${r.id}/${f.id}/${x.id}: rect ok`, c > a && d > b && c <= r.plot.width + 0.01 && d <= r.plot.depth + 0.01 && x.name_ar.length > 0 && !/[0-9]/.test(x.name_ar))
++  }
++  for (const f of r.floors) {
++    const rs = f.rooms
++    let ov = 0
++    for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) {
++      const A = rs[i]!.rect, B = rs[j]!.rect
++      if (Math.min(A[2], B[2]) - Math.max(A[0], B[0]) > 0.1 && Math.min(A[3], B[3]) - Math.max(A[1], B[1]) > 0.1) ov++
++    }
++    check(`${r.id}/${f.id}: no overlapping rooms`, ov === 0)
++  }
++}
++const g = loadReference(REFERENCES[0]!.id, 'F')
++check('floor filter', !!g && g.floors.length === 1 && g.floors[0]!.id === 'F')
++check('tools exist and sit in zones level', !!TOOL_SPECS.list_references && !!TOOL_SPECS.load_reference && LEVEL_TOOLS.zones.includes('load_reference'))
++check('no curly quotes or ASCII apostrophe in Arabic', !JSON.stringify(REFERENCES).match(/[\u0600-\u06FF]'|'[\u0600-\u06FF]/))
++console.log(failed ? `${failed} FAILED` : 'ALL PASSED')
++process.exit(failed ? 1 : 0)
+diff --git a/apps/editor/lib/design-references.ts b/apps/editor/lib/design-references.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-references.ts
+@@ -0,0 +1,36 @@
++// Reference plans for the design agent (agent-dev-66). Pure functions over the data in ./references.
++// The model may look at them for proportion and room order. It must never copy them or quote their numbers as rules.
++import { REFERENCES } from './references'
++
++type Ref = (typeof REFERENCES)[number]
++
++/** NEXT_PUBLIC_PLANIFY_REFERENCES=0 hides the two tools. */
++export const referencesEnabled = (): boolean => {
++  const p = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
++  return p?.env?.NEXT_PUBLIC_PLANIFY_REFERENCES !== '0'
++}
++
++export function listReferences() {
++  return REFERENCES.map((r: Ref) => ({
++    id: r.id,
++    title: r.title_ar,
++    plot: `${r.plot.width} x ${r.plot.depth} m, street on the ${r.plot.street_side}`,
++    mirrored: !!r.mirrored,
++    floors: r.floors.map((f) => ({ id: f.id, name: f.name_ar, rooms: f.rooms.length })),
++  }))
++}
++
++/** compact view: room kind, rect and confidence. floor is optional (G, F). null when the id is unknown. */
++export function loadReference(id: string, floor?: string) {
++  const r = REFERENCES.find((x: Ref) => x.id === String(id).trim())
++  if (!r) return null
++  const fl = r.floors.filter((f) => !floor || f.id === floor)
++  return {
++    id: r.id,
++    plot: r.plot,
++    axes: r.axes,
++    mirrored: !!r.mirrored,
++    note: 'A hint for proportion and room order only. Do not copy it and do not treat its numbers as rules. Confidence uncertain means the reading is a guess.',
++    floors: fl.map((f) => ({ id: f.id, name: f.name_ar, rooms: f.rooms.map((x) => ({ id: x.id, kind: x.kind, rect: x.rect, confidence: x.confidence })) })),
++  }
++}
+diff --git a/apps/editor/lib/design-skill-apartment.ts b/apps/editor/lib/design-skill-apartment.ts
+--- a/apps/editor/lib/design-skill-apartment.ts
++++ b/apps/editor/lib/design-skill-apartment.ts
+@@ -17,2 +17,4 @@ CONVENTIONS (soft guidance, nobody checks them yet)
+ - Bedrooms do not open onto the reception area.
++- Doors are placed by code on shared walls. Every room must touch a hall or a room that leads to the entrance, and the checker names any room with no access: fix it.
++- If the building has stairs, they are a flight of steps in a stair hall, not a room.
+ - A hall is only as wide as needed. Keep most rooms on the outer walls for light and air.
+diff --git a/apps/editor/lib/design-skill-villa.ts b/apps/editor/lib/design-skill-villa.ts
+--- a/apps/editor/lib/design-skill-villa.ts
++++ b/apps/editor/lib/design-skill-villa.ts
+@@ -20,3 +20,8 @@ SAUDI CONVENTIONS (soft guidance: aim for them, the user can edit afterwards, no
+ - The driver room is reached from outside and has its own bathroom. The maid room is next to the kitchen or laundry.
+-- Stairs sit near the middle of the plan, off the family hall. On two floors, keep the stairs in the same place on both.
++- Stairs are an ordinary flight of steps inside a stair hall (بيت الدرج), not a room. Give it a zone or a small room of kind stairs; code draws the steps. Put it near the middle, off the family hall. On two floors, keep it in the same place on both.
++- Doors are placed by code on shared walls. Your part is access: every room must touch a hall or a room that leads to the entrance, and no bedroom is reached through the majlis. A room with no neighbour that leads out gets a finding from the checker, fix it.
++- Only the ground floor is drawn for now. Design it as the ground floor of the whole house: the upper floors sit above the stairs, so keep the stair hall.
++- Upper floors may be smaller than the ground floor. Treat any ceiling the checker mentions as a warning, not a wall.
++- Twin villas (متماثل): design ONE villa on its half. Code mirrors it. Put the stair hall and the shared wall side in mind.
++- Reference plans exist: list_references then load_reference in the zones level. Use them only to see proportion and room order. Never copy them.
+ - Use a hall or corridor only as wide as needed. Rooms that open directly onto each other are fine where it makes sense.
+diff --git a/apps/editor/lib/design-tools.ts b/apps/editor/lib/design-tools.ts
+--- a/apps/editor/lib/design-tools.ts
++++ b/apps/editor/lib/design-tools.ts
+@@ -6,2 +6,3 @@
+ 
++import { listReferences, loadReference, referencesEnabled } from './design-references'
+ import type { StepEvent } from './design-activity'
+@@ -269,2 +270,4 @@ export const TOOL_SPECS: Record<string, ToolSpec> = {
+   load_skill: { name: 'load_skill', description: 'Load the design method and room descriptions for a building type.', parameters: obj({ name: { type: 'string', enum: ['villa', 'apartment'] } }, ['name']) },
++  list_references: { name: 'list_references', description: 'List the reference plans (real villas drawn by hand). Optional: only to see how rooms are usually arranged.', parameters: obj({}) },
++  load_reference: { name: 'load_reference', description: 'Load one reference plan by id (optional floor G or F). Use it for proportion and room order only, never copy it.', parameters: obj({ id: { type: 'string' }, floor: { type: 'string' } }, ['id']) },
+   finish_intake: {
+@@ -302,3 +305,3 @@ export const LEVEL_TOOLS: Record<Level, string[]> = {
+   intake: ['ask_user_question', 'load_skill', 'finish_intake'],
+-  zones: ['ask_user_question', 'get_site', 'set_zones'],
++  zones: ['ask_user_question', 'get_site', 'list_references', 'load_reference', 'set_zones'],
+   rooms: ['ask_user_question', 'propose_rooms', 'go_back'],
+@@ -308,3 +311,3 @@ export const LEVEL_TOOLS: Record<Level, string[]> = {
+ }
+-export const toolsFor = (level: Level): ToolSpec[] => LEVEL_TOOLS[level].map((n) => TOOL_SPECS[n]!)
++export const toolsFor = (level: Level): ToolSpec[] => LEVEL_TOOLS[level].filter((n) => referencesEnabled() || !n.endsWith('_references') && n !== 'load_reference').map((n) => TOOL_SPECS[n]!)
+ 
+@@ -494,2 +497,9 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+     }
++    case 'list_references':
++      return referencesEnabled() ? good({ references: listReferences() }) : bad('references are off.')
++    case 'load_reference': {
++      if (!referencesEnabled()) return bad('references are off.')
++      const ref = loadReference(String(a.id ?? ''), typeof a.floor === 'string' ? a.floor : undefined)
++      return ref ? good(ref) : bad('unknown reference id. Call list_references.')
++    }
+     case 'get_site':
+diff --git a/apps/editor/lib/references/index.ts b/apps/editor/lib/references/index.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/references/index.ts
+@@ -0,0 +1,4 @@
++// Reference plan index (agent-dev-66).
++import { REF as r0 } from './riyadh-villa-15x25-a'
++import { REF as r1 } from './riyadh-twin-villa-10x25'
++export const REFERENCES = [r0, r1] as const
+diff --git a/apps/editor/lib/references/riyadh-twin-villa-10x25.ts b/apps/editor/lib/references/riyadh-twin-villa-10x25.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/references/riyadh-twin-villa-10x25.ts
+@@ -0,0 +1,179 @@
++// Reference plan (agent-dev-66). Data only. Traced by hand, approximate.
++export const REF = {
++ "schema": "planify-reference/1",
++ "id": "riyadh-twin-villa-10x25",
++ "title_ar": "فيلا من زوج فلل متماثلة (ملف 20 × 25 م)",
++ "source": {
++  "file": "user-supplied permit drawing",
++  "permission": "the user stated in chat on 2026-12-02 that he has permission to use it; not verified by us"
++ },
++ "units": "m",
++ "axes": "x east from the west plot edge; y north from the street edge; street on the south",
++ "plot": {
++  "width": 10,
++  "depth": 25,
++  "street_side": "S",
++  "street_width": 10,
++  "neighbors": [
++   "N",
++   "E",
++   "W"
++  ]
++ },
++ "mirrored": true,
++ "floors": [
++  {
++   "id": "G",
++   "name_ar": "الدور الأرضي",
++   "rooms": [
++    {
++     "id": "parking",
++     "kind": "parking",
++     "name_ar": "موقف سيارات",
++     "rect": [
++      0.3,
++      0.2,
++      4.7,
++      5.5
++     ],
++     "area": 23.3,
++     "confidence": "read"
++    },
++    {
++     "id": "entry",
++     "kind": "entrance",
++     "name_ar": "مدخل",
++     "rect": [
++      4.8,
++      0.2,
++      9.5,
++      5.5
++     ],
++     "area": 24.9,
++     "confidence": "estimated"
++    },
++    {
++     "id": "mens",
++     "kind": "mens_majlis",
++     "name_ar": "مجلس رجال",
++     "rect": [
++      0.3,
++      6.0,
++      5.3,
++      10.2
++     ],
++     "area": 21.0,
++     "confidence": "read"
++    },
++    {
++     "id": "stairs",
++     "kind": "stairs",
++     "name_ar": "درج",
++     "rect": [
++      5.3,
++      6.0,
++      7.9,
++      10.2
++     ],
++     "area": 10.9,
++     "confidence": "estimated"
++    },
++    {
++     "id": "bath_a",
++     "kind": "bathroom",
++     "name_ar": "حمام",
++     "rect": [
++      0.3,
++      10.2,
++      2.4,
++      12.0
++     ],
++     "area": 3.8,
++     "confidence": "estimated"
++    },
++    {
++     "id": "hall",
++     "kind": "hall",
++     "name_ar": "ممر",
++     "rect": [
++      2.4,
++      10.2,
++      7.9,
++      12.0
++     ],
++     "area": 9.9,
++     "confidence": "uncertain"
++    },
++    {
++     "id": "bed_a",
++     "kind": "bedroom",
++     "name_ar": "غرفة نوم",
++     "rect": [
++      0.3,
++      12.0,
++      4.5,
++      15.7
++     ],
++     "area": 15.5,
++     "confidence": "read"
++    },
++    {
++     "id": "bed_b",
++     "kind": "bedroom",
++     "name_ar": "غرفة نوم",
++     "rect": [
++      4.5,
++      12.0,
++      8.3,
++      15.7
++     ],
++     "area": 14.1,
++     "confidence": "read"
++    },
++    {
++     "id": "bath_b",
++     "kind": "bathroom",
++     "name_ar": "حمام",
++     "rect": [
++      8.3,
++      12.0,
++      9.5,
++      15.7
++     ],
++     "area": 4.4,
++     "confidence": "estimated"
++    },
++    {
++     "id": "living",
++     "kind": "living",
++     "name_ar": "صالة ماشية",
++     "rect": [
++      0.3,
++      17.2,
++      4.8,
++      23.5
++     ],
++     "area": 28.4,
++     "confidence": "read"
++    },
++    {
++     "id": "kitchen",
++     "kind": "kitchen",
++     "name_ar": "مطبخ",
++     "rect": [
++      5.0,
++      17.2,
++      9.5,
++      23.5
++     ],
++     "area": 28.4,
++     "confidence": "read"
++    }
++   ]
++  }
++ ],
++ "read_notes": [
++  "One villa of a mirrored pair on a 20 x 25 plot. The other is its mirror.",
++  "Rough: read from small renders, sizes only roughly match the printed labels. Use as a hint for proportion and order of rooms."
++ ]
++} as const
+diff --git a/apps/editor/lib/references/riyadh-villa-15x25-a.ts b/apps/editor/lib/references/riyadh-villa-15x25-a.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/references/riyadh-villa-15x25-a.ts
+@@ -0,0 +1,688 @@
++// Reference plan (agent-dev-66). Data only. Traced by hand, approximate.
++export const REF = {
++ "schema": "planify-reference/1",
++ "id": "riyadh-villa-15x25-a",
++ "title_ar": "فيلا سكنية 15 × 25 م",
++ "source": {
++  "file": "user-supplied permit drawing",
++  "permission": "the user stated in chat on 2026-12-02 that he has permission to use it; not verified by us"
++ },
++ "units": "m",
++ "axes": "x east from the west plot edge; y north from the street edge; street on the south",
++ "plot": {
++  "width": 15,
++  "depth": 25,
++  "street_side": "S",
++  "street_width": 15,
++  "neighbors": [
++   "N",
++   "E",
++   "W"
++  ]
++ },
++ "floors": [
++  {
++   "id": "G",
++   "name_ar": "الدور الأرضي",
++   "rooms": [
++    {
++     "id": "bed_nw",
++     "kind": "bedroom",
++     "name_ar": "غرفة نوم",
++     "rect": [
++      0.15,
++      19.3,
++      4.2,
++      24.8
++     ],
++     "area": 22.3,
++     "labeled_dims": [
++      4.0,
++      5.5
++     ],
++     "confidence": "read"
++    },
++    {
++     "id": "shaft",
++     "kind": "shaft",
++     "name_ar": "فتحة تهوية",
++     "rect": [
++      4.45,
++      23.0,
++      6.55,
++      24.8
++     ],
++     "area": 3.8,
++     "labeled_dims": [
++      2.2,
++      1.8
++     ],
++     "confidence": "uncertain"
++    },
++    {
++     "id": "bath_a",
++     "kind": "bathroom",
++     "name_ar": "حمام",
++     "rect": [
++      6.75,
++      23.0,
++      8.6,
++      24.8
++     ],
++     "area": 3.3,
++     "labeled_dims": [
++      1.8,
++      1.8
++     ],
++     "confidence": "estimated"
++    },
++    {
++     "id": "master",
++     "kind": "master_bedroom",
++     "name_ar": "غرفة نوم رئيسية",
++     "rect": [
++      8.75,
++      19.3,
++      12.75,
++      24.8
++     ],
++     "area": 22.0,
++     "labeled_dims": [
++      4.0,
++      5.5
++     ],
++     "confidence": "read"
++    },
++    {
++     "id": "bed_2",
++     "kind": "bedroom",
++     "name_ar": "غرفة نوم",
++     "rect": [
++      4.3,
++      19.3,
++      8.6,
++      22.75
++     ],
++     "area": 14.8,
++     "labeled_dims": [
++      4.2,
++      3.5
++     ],
++     "confidence": "read"
++    },
++    {
++     "id": "bath_b",
++     "kind": "bathroom",
++     "name_ar": "حمام",
++     "rect": [
++      0.15,
++      17.6,
++      2.65,
++      19.05
++     ],
++     "area": 3.6,
++     "labeled_dims": [
++      2.5,
++      1.5
++     ],
++     "confidence": "read"
++    },
++    {
++     "id": "wc_c",
++     "kind": "bathroom",
++     "name_ar": "حمام",
++     "rect": [
++      10.25,
++      17.6,
++      12.75,
++      19.05
++     ],
++     "area": 3.6,
++     "labeled_dims": [
++      2.5,
++      1.5
++     ],
++     "confidence": "read"
++    },
++    {
++     "id": "bath_d",
++     "kind": "bathroom",
++     "name_ar": "حمام",
++     "rect": [
++      0.15,
++      15.9,
++      1.95,
++      17.35
++     ],
++     "area": 2.6,
++     "labeled_dims": [
++      1.4,
++      1.5
++     ],
++     "confidence": "read"
++    },
++    {
++     "id": "hall_n",
++     "kind": "hall",
++     "name_ar": "ممر",
++     "rect": [
++      2.65,
++      17.35,
++      10.25,
++      19.3
++     ],
++     "area": 14.8,
++     "labeled_dims": [
++      null,
++      null
++     ],
++     "confidence": "uncertain"
++    },
++    {
++     "id": "kitchen",
++     "kind": "kitchen",
++     "name_ar": "مطبخ",
++     "rect": [
++      0.15,
++      11.75,
++      5.2,
++      15.7
++     ],
++     "area": 19.9,
++     "labeled_dims": [
++      null,
++      null
++     ],
++     "confidence": "estimated"
++    },
++    {
++     "id": "sitting",
++     "kind": "sitting",
++     "name_ar": "صالة",
++     "rect": [
++      5.35,
++      13.0,
++      12.8,
++      17.35
++     ],
++     "area": 32.4,
++     "labeled_dims": [
++      7.4,
++      null
++     ],
++     "confidence": "estimated"
++    },
++    {
++     "id": "hall_c",
++     "kind": "hall",
++     "name_ar": "ممر",
++     "rect": [
++      5.25,
++      8.95,
++      8.3,
++      13.0
++     ],
++     "area": 12.4,
++     "labeled_dims": [
++      null,
++      null
++     ],
++     "confidence": "uncertain"
++    },
++    {
++     "id": "stairs",
++     "kind": "stairs",
++     "name_ar": "سلم",
++     "rect": [
++      2.2,
++      9.15,
++      5.25,
++      11.55
++     ],
++     "area": 7.3,
++     "labeled_dims": [
++      null,
++      null
++     ],
++     "confidence": "estimated"
++    },
++    {
++     "id": "dining",
++     "kind": "dining",
++     "name_ar": "طعام",
++     "rect": [
++      8.3,
++      7.05,
++      12.75,
++      11.55
++     ],
++     "area": 20.0,
++     "labeled_dims": [
++      4.5,
++      4.5
++     ],
++     "confidence": "read"
++    },
++    {
++     "id": "mens",
++     "kind": "mens_majlis",
++     "name_ar": "مجلس رجال",
++     "rect": [
++      4.25,
++      3.55,
++      8.15,
++      8.95
++     ],
++     "area": 21.1,
++     "labeled_dims": [
++      3.8,
++      5.4
++     ],
++     "confidence": "read"
++    },
++    {
++     "id": "masab",
++     "kind": "masab",
++     "name_ar": "مشب",
++     "rect": [
++      4.25,
++      0.2,
++      8.15,
++      3.45
++     ],
++     "area": 12.7,
++     "labeled_dims": [
++      null,
++      null
++     ],
++     "confidence": "uncertain"
++    },
++    {
++     "id": "lobby",
++     "kind": "entrance",
++     "name_ar": "مدخل",
++     "rect": [
++      8.3,
++      0.2,
++      11.5,
++      3.45
++     ],
++     "area": 10.4,
++     "labeled_dims": [
++      null,
++      null
++     ],
++     "confidence": "uncertain"
++    },
++    {
++     "id": "wc_e",
++     "kind": "bathroom",
++     "name_ar": "حمام",
++     "rect": [
++      9.8,
++      3.55,
++      11.3,
++      5.45
++     ],
++     "area": 2.9,
++     "labeled_dims": [
++      1.5,
++      1.9
++     ],
++     "confidence": "estimated"
++    },
++    {
++     "id": "park_w",
++     "kind": "parking",
++     "name_ar": "موقف سيارات",
++     "rect": [
++      0.15,
++      0.05,
++      4.05,
++      8.95
++     ],
++     "area": 34.7,
++     "labeled_dims": [
++      null,
++      null
++     ],
++     "confidence": "uncertain"
++    },
++    {
++     "id": "park_e",
++     "kind": "parking",
++     "name_ar": "موقف سيارات",
++     "rect": [
++      11.6,
++      0.2,
++      14.55,
++      6.8
++     ],
++     "area": 19.5,
++     "labeled_dims": [
++      null,
++      null
++     ],
++     "confidence": "estimated"
++    }
++   ],
++   "doors": [
++    {
++     "a": "bed_nw",
++     "b": "hall_n",
++     "on_side_of_a": "S",
++     "confidence": "uncertain"
++    },
++    {
++     "a": "bed_2",
++     "b": "hall_n",
++     "on_side_of_a": "S",
++     "confidence": "uncertain"
++    },
++    {
++     "a": "master",
++     "b": "hall_n",
++     "on_side_of_a": "S",
++     "confidence": "uncertain"
++    },
++    {
++     "a": "bath_b",
++     "b": "hall_n",
++     "on_side_of_a": "E",
++     "confidence": "uncertain"
++    },
++    {
++     "a": "wc_c",
++     "b": "hall_n",
++     "on_side_of_a": "W",
++     "confidence": "uncertain"
++    },
++    {
++     "a": "bath_d",
++     "b": "hall_n",
++     "on_side_of_a": "E",
++     "confidence": "uncertain"
++    },
++    {
++     "a": "kitchen",
++     "b": "hall_n",
++     "on_side_of_a": "E",
++     "confidence": "uncertain"
++    },
++    {
++     "a": "sitting",
++     "b": "hall_n",
++     "on_side_of_a": "N",
++     "confidence": "uncertain"
++    },
++    {
++     "a": "dining",
++     "b": "hall_c",
++     "on_side_of_a": "W",
++     "confidence": "uncertain"
++    },
++    {
++     "a": "dining",
++     "b": "sitting",
++     "on_side_of_a": "N",
++     "confidence": "uncertain"
++    },
++    {
++     "a": "mens",
++     "b": "hall_c",
++     "on_side_of_a": "N",
++     "confidence": "uncertain"
++    },
++    {
++     "a": "mens",
++     "b": "lobby",
++     "on_side_of_a": "E",
++     "confidence": "uncertain"
++    },
++    {
++     "a": "masab",
++     "b": "lobby",
++     "on_side_of_a": "E",
++     "confidence": "uncertain"
++    },
++    {
++     "a": "wc_e",
++     "b": "lobby",
++     "on_side_of_a": "W",
++     "confidence": "uncertain"
++    },
++    {
++     "a": "lobby",
++     "b": "outside",
++     "on_side_of_a": "S",
++     "confidence": "uncertain"
++    },
++    {
++     "a": "masab",
++     "b": "outside",
++     "on_side_of_a": "S",
++     "confidence": "uncertain"
++    },
++    {
++     "a": "dining",
++     "b": "lobby",
++     "on_side_of_a": "S",
++     "confidence": "uncertain"
++    }
++   ],
++   "windows": [
++    {
++     "room": "kitchen",
++     "wall": "S",
++     "confidence": "estimated"
++    },
++    {
++     "room": "master",
++     "wall": "E",
++     "confidence": "estimated"
++    },
++    {
++     "room": "sitting",
++     "wall": "E",
++     "confidence": "estimated"
++    },
++    {
++     "room": "dining",
++     "wall": "E",
++     "confidence": "estimated"
++    },
++    {
++     "room": "mens",
++     "wall": "W",
++     "confidence": "estimated"
++    },
++    {
++     "room": "bed_nw",
++     "wall": "E",
++     "confidence": "estimated"
++    }
++   ]
++  },
++  {
++   "id": "F",
++   "name_ar": "الدور الأول",
++   "rooms": [
++    {
++     "id": "bed_nw",
++     "kind": "bedroom",
++     "name_ar": "غرفة نوم",
++     "rect": [
++      2.2,
++      18.75,
++      7.6,
++      22.8
++     ],
++     "area": 21.9,
++     "confidence": "read"
++    },
++    {
++     "id": "bed_ne",
++     "kind": "bedroom",
++     "name_ar": "غرفة نوم",
++     "rect": [
++      7.8,
++      18.75,
++      12.8,
++      22.8
++     ],
++     "area": 20.3,
++     "confidence": "read"
++    },
++    {
++     "id": "wc_w",
++     "kind": "bathroom",
++     "name_ar": "حمام",
++     "rect": [
++      2.2,
++      16.85,
++      4.5,
++      18.6
++     ],
++     "area": 4.0,
++     "confidence": "read"
++    },
++    {
++     "id": "wc_e",
++     "kind": "bathroom",
++     "name_ar": "حمام",
++     "rect": [
++      10.2,
++      16.85,
++      12.8,
++      18.6
++     ],
++     "area": 4.6,
++     "confidence": "read"
++    },
++    {
++     "id": "bed_w",
++     "kind": "bedroom",
++     "name_ar": "غرفة نوم",
++     "rect": [
++      2.2,
++      11.7,
++      6.1,
++      16.7
++     ],
++     "area": 19.5,
++     "confidence": "read"
++    },
++    {
++     "id": "sitting",
++     "kind": "sitting",
++     "name_ar": "صالة",
++     "rect": [
++      6.25,
++      12.8,
++      12.8,
++      16.7
++     ],
++     "area": 25.5,
++     "confidence": "read"
++    },
++    {
++     "id": "bath_m",
++     "kind": "bathroom",
++     "name_ar": "حمام",
++     "rect": [
++      11.4,
++      11.1,
++      12.8,
++      12.7
++     ],
++     "area": 2.2,
++     "confidence": "estimated"
++    },
++    {
++     "id": "bed_e",
++     "kind": "bedroom",
++     "name_ar": "غرفة نوم",
++     "rect": [
++      8.8,
++      6.95,
++      12.8,
++      10.85
++     ],
++     "area": 15.6,
++     "confidence": "read"
++    },
++    {
++     "id": "dining",
++     "kind": "dining",
++     "name_ar": "غرفة طعام",
++     "rect": [
++      7.4,
++      2.2,
++      12.8,
++      6.75
++     ],
++     "area": 24.6,
++     "confidence": "read"
++    },
++    {
++     "id": "bath_sw",
++     "kind": "bathroom",
++     "name_ar": "حمام",
++     "rect": [
++      2.2,
++      7.4,
++      3.8,
++      9.0
++     ],
++     "area": 2.6,
++     "confidence": "read"
++    },
++    {
++     "id": "bed_sw",
++     "kind": "bedroom",
++     "name_ar": "غرفة نوم",
++     "rect": [
++      2.2,
++      2.2,
++      7.2,
++      7.25
++     ],
++     "area": 25.2,
++     "confidence": "read"
++    },
++    {
++     "id": "stairs",
++     "kind": "stairs",
++     "name_ar": "درج",
++     "rect": [
++      1.2,
++      9.25,
++      5.4,
++      11.5
++     ],
++     "area": 9.5,
++     "confidence": "read"
++    },
++    {
++     "id": "hall",
++     "kind": "hall",
++     "name_ar": "ممر",
++     "rect": [
++      4.5,
++      16.7,
++      8.85,
++      18.75
++     ],
++     "area": 8.9,
++     "confidence": "uncertain"
++    }
++   ]
++  }
++ ],
++ "read_notes": [
++  "Traced by eye from renders, snapped to 5 cm. confidence: read = matches a printed label; estimated = traced; uncertain = unclear.",
++  "Setbacks, tables, stamps and logos are not copied.",
++  "Roof not traced. Doors are guesses, use as a hint only."
++ ],
++ "mirrored": false
++} as const

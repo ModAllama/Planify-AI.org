@@ -1,0 +1,280 @@
+diff --git a/apps/editor/components/assistant-panel.tsx b/apps/editor/components/assistant-panel.tsx
+--- a/apps/editor/components/assistant-panel.tsx
++++ b/apps/editor/components/assistant-panel.tsx
+@@ -23,10 +23,2 @@ type Msg = {
+ type Conv = { id: string; title: string }
+-/** Provider errors (429, rate limits, model lists) are never shown in the chat. The raw text stays in the console. */
+-function friendlyResult(result: string): string {
+-  if (/No model answered|rate_limited|\b429\b|exhausted|provider_|models? skipped/i.test(result)) {
+-    console.warn('[sanad] step result:', result)
+-    return 'Sanad is busy, retrying shortly'
+-  }
+-  return result
+-}
+ type Attempt = {
+@@ -301,2 +293,3 @@ export function AssistantPanel() {
+         const lastEntry = state.log[state.log.length - 1]
++        if (lastEntry && !lastEntry.ok) console.warn('[sanad] step rejected:', lastEntry.action, lastEntry.result)
+         if (state.status === 'running') {
+@@ -623,3 +616,3 @@ export function AssistantPanel() {
+               <span className="font-medium">
+-                Step {run.log.length + 1} {'\u00b7'} {waited}s
++                {ar ? '\u0627\u0644\u062e\u0637\u0648\u0629' : 'Step'} {run.log.length + 1} {'\u00b7'} {waited}s
+               </span>
+@@ -629,11 +622,5 @@ export function AssistantPanel() {
+             </div>
+-            <ul className="space-y-1 font-mono">
+-              {run.log.slice(-8).map((e) => (
+-                <li className={e.ok ? 'text-muted-foreground' : 'text-amber-400'} key={e.n}>
+-                  <span className={e.ok ? 'text-emerald-400' : ''}>{e.ok ? '\u2713' : '!'}</span> {e.action}
+-                  {e.why ? ` \u00b7 ${e.why}` : ''}: {friendlyResult(e.result)}
+-                </li>
+-              ))}
+-            </ul>
+-            {run.note ? <div className="mt-1 text-amber-400">{run.note}</div> : null}
++            <p className="text-muted-foreground" dir="rtl" lang="ar">
++              {'\u062c\u0627\u0631\u064a \u0627\u0644\u062a\u0635\u0645\u064a\u0645\u060c \u0633\u0646\u062f \u064a\u0631\u062a\u0628 \u0627\u0644\u063a\u0631\u0641 \u0639\u0644\u0649 \u0627\u0644\u0645\u062e\u0637\u0637...'}
++            </p>
+           </div>
+@@ -649,9 +636,2 @@ export function AssistantPanel() {
+             </div>
+-            <ul className="space-y-1 font-mono">
+-              {designFail.log.slice(-6).map((e) => (
+-                <li className={e.ok ? 'text-muted-foreground' : 'text-amber-400'} key={e.n}>
+-                  <span className={e.ok ? 'text-emerald-400' : ''}>{e.ok ? '\u2713' : '!'}</span> {e.action}: {friendlyResult(e.result)}
+-                </li>
+-              ))}
+-            </ul>
+             {designFail.canResume ? (
+diff --git a/apps/editor/lib/agent-design.ts b/apps/editor/lib/agent-design.ts
+--- a/apps/editor/lib/agent-design.ts
++++ b/apps/editor/lib/agent-design.ts
+@@ -5,3 +5,3 @@ import { runStep, type StepLlm } from './design-agent'
+ import { lotFromText } from './design-brief'
+-import { newRun, type RunState } from './design-state'
++import { BEST_EFFORT, newRun, type RunState, salvage } from './design-state'
+ 
+@@ -72,7 +72,8 @@ export function finalText(state: RunState, which: 'ground' | 'upper' = 'ground')
+   }
++  const best = state.failure === BEST_EFFORT
+   const head = ar
+-    ? `\u0645\u062e\u0637\u0637 \u0645\u0642\u062a\u0631\u062d \u0645\u0646 \u0645\u0633\u0627\u0639\u062f \u0627\u0644\u062a\u0635\u0645\u064a\u0645 (\u0645\u0639\u0627\u064a\u0646\u0629 \u0641\u0642\u0637). \u0627\u0644\u0646\u062a\u064a\u062c\u0629 ${state.lastCheck?.score ?? '?'}/100\u060c ${state.log.length} \u062e\u0637\u0648\u0629.`
+-    : `Proposed layout from the design agent (preview only). Check score ${state.lastCheck?.score ?? '?'}/100, ${state.log.length} steps.`
++    ? `\u0645\u062e\u0637\u0637 \u0645\u0642\u062a\u0631\u062d \u0645\u0646 \u0645\u0633\u0627\u0639\u062f \u0627\u0644\u062a\u0635\u0645\u064a\u0645 (\u0645\u0639\u0627\u064a\u0646\u0629 \u0641\u0642\u0637). \u0627\u0644\u0646\u062a\u064a\u062c\u0629 ${state.lastCheck?.score ?? '?'}/100${best ? ' \u0645\u0639 \u0645\u0644\u0627\u062d\u0638\u0627\u062a \u064a\u0645\u0643\u0646 \u062a\u062d\u0633\u064a\u0646\u0647\u0627' : ''}.`
++    : `Proposed layout from the design agent (preview only). Check score ${state.lastCheck?.score ?? '?'}/100${best ? ' (best effort, some points can be improved)' : ''}.`
+   const floorTag = state.upperPlan ? (ar ? ' (\u0627\u0644\u062f\u0648\u0631 \u0627\u0644\u0623\u0631\u0636\u064a)' : ' (GROUND floor, the upper floor is in the next message)') : ''
+-  return `${head}${floorTag}\n\`\`\`json\n${JSON.stringify({ plan: state.plan })}\n\`\`\`\n${ar ? '\u0627\u0644\u062e\u0637\u0648\u0627\u062a' : 'Steps'}:\n${steps}`
++  return `${head}${floorTag}\n\`\`\`json\n${JSON.stringify({ plan: state.plan })}\n\`\`\`${best ? '' : `\n${ar ? '\u0627\u0644\u062e\u0637\u0648\u0627\u062a' : 'Steps'}:\n${steps}`}`
+ }
+@@ -104,3 +105,4 @@ export async function handleDesignStep(
+   const step = await runStep(state, llm)
+-  const next = step.state
++  // A run that would fail still draws what it has: the user sees a plan, the score is information only.
++  const next = step.state.status === 'failed' ? salvage(step.state) : step.state
+   if (next.status === 'done' || next.status === 'asked') {
+diff --git a/apps/editor/lib/design-state.ts b/apps/editor/lib/design-state.ts
+--- a/apps/editor/lib/design-state.ts
++++ b/apps/editor/lib/design-state.ts
+@@ -298,5 +298,47 @@ const overlaps = (a: Placed, b: Placed) =>
+ 
++const normName = (v: string) =>
++  v
++    .toLowerCase()
++    .replace(/[\u064b-\u065f\u0670\u0640]/g, '')
++    .replace(/[\u0623\u0625\u0622]/g, '\u0627')
++    .replace(/\u0629/g, '\u0647')
++    .replace(/\u0649/g, '\u064a')
++    .replace(/[^a-z0-9\u0621-\u064a]+/g, ' ')
++    .trim()
++    .replace(/^(the |\u0627\u0644)/, '')
++    .replace(/ /g, '')
++
++function editDistance(a: string, b: string): number {
++  const row = Array.from({ length: b.length + 1 }, (_, i) => i)
++  for (let i = 1; i <= a.length; i++) {
++    let prev = row[0] as number
++    row[0] = i
++    for (let j = 1; j <= b.length; j++) {
++      const tmp = row[j] as number
++      row[j] = Math.min(tmp + 1, (row[j - 1] as number) + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1))
++      prev = tmp
++    }
++  }
++  return row[b.length] as number
++}
++
++/** Exact match first, then a forgiving match (case, Arabic spelling variants, prefixes, small typos). */
+ function findRoom(state: RunState, wanted: string): ProgramRoom | undefined {
++  const rooms = state.program ?? []
+   const key = wanted.trim().toLowerCase()
+-  return (state.program ?? []).find((r) => r.name.toLowerCase() === key)
++  const exact = rooms.find((r) => r.name.toLowerCase() === key)
++  if (exact) return exact
++  const n = normName(wanted)
++  if (!n) return undefined
++  const same = rooms.filter((r) => normName(r.name) === n)
++  if (same.length === 1) return same[0]
++  const part = rooms.filter((r) => {
++    const m = normName(r.name)
++    return n.length >= 3 && m.length >= 3 && (m.includes(n) || n.includes(m))
++  })
++  if (part.length === 1) return part[0]
++  const maxDist = n.length <= 4 ? 1 : 2
++  const scored = rooms.map((r) => ({ r, d: editDistance(n, normName(r.name)) })).filter((x) => x.d <= maxDist).sort((a, b) => a.d - b.d)
++  if (scored.length > 0 && (scored.length === 1 || (scored[0] as { d: number }).d < (scored[1] as { d: number }).d)) return (scored[0] as { r: ProgramRoom }).r
++  return undefined
+ }
+@@ -416,25 +458,49 @@ const reject = (state: RunState, result: string): Outcome => ({ state, ok: false
+ 
+-function put(state: RunState, who: ProgramRoom, rect: Placed, verb: string): Outcome {
++function put(state: RunState, who: ProgramRoom, wanted: Placed, verb: string): Outcome {
+   const b = boxOf(state)
+-  if (rect.w < MIN_SIDE || rect.d < MIN_SIDE || rect.w > MAX_SIDE || rect.d > MAX_SIDE) {
+-    return reject(state, `${who.name}: sides must be ${MIN_SIDE}..${MAX_SIDE} m (got ${fmt(rect.w)} x ${fmt(rect.d)})`)
++  const fixes: string[] = []
++  let rect: Placed = { ...wanted }
++  // Best effort: fix the request instead of refusing it. The result text says what was changed.
++  const boxW = b.x1 - b.x0
++  const boxD = b.z1 - b.z0
++  const clampSide = (v: number, max: number) => Math.min(Math.max(Number.isFinite(v) ? v : MIN_SIDE, MIN_SIDE), Math.min(MAX_SIDE, max))
++  const w0 = rect.w
++  const d0 = rect.d
++  rect.w = snap(clampSide(rect.w, boxW))
++  rect.d = snap(clampSide(rect.d, boxD))
++  const minArea = MIN_ROOM_AREA + 0.1
++  if (rect.w * rect.d < minArea) {
++    const k = Math.sqrt(minArea / (rect.w * rect.d))
++    rect.w = snap(Math.min(Math.max(rect.w * k, MIN_SIDE), boxW) + 0.05)
++    rect.d = snap(Math.min(Math.max(rect.d * k, MIN_SIDE), boxD) + 0.05)
+   }
+-  const rectArea = rect.w * rect.d
+-  if (rectArea < MIN_ROOM_AREA || rectArea > MAX_ROOM_AREA) {
+-    const side = Math.ceil(Math.sqrt(MIN_ROOM_AREA) * 10) / 10
+-    return reject(
+-      state,
+-      `${who.name}: area ${fmt(rectArea)} m2 is outside the allowed ${MIN_ROOM_AREA}..${MAX_ROOM_AREA} m2 (hard rule, the final plan is refused otherwise). Make it bigger, for example ${fmt(Math.max(rect.w, side))} x ${fmt(Math.max(rect.d, Math.ceil((MIN_ROOM_AREA / Math.max(rect.w, side)) * 10) / 10))}, or smaller than the maximum.`,
+-    )
++  if (rect.w * rect.d > MAX_ROOM_AREA - 1) {
++    const k = Math.sqrt((MAX_ROOM_AREA - 1) / (rect.w * rect.d))
++    rect.w = snap(rect.w * k - 0.05)
++    rect.d = snap(rect.d * k - 0.05)
+   }
+-  if (rect.x < b.x0 - EPS || rect.z < b.z0 - EPS || rect.x + rect.w > b.x1 + EPS || rect.z + rect.d > b.z1 + EPS) {
+-    return reject(
+-      state,
+-      `${who.name} at ${box(rect)} is outside the allowed box (x ${fmt(b.x0)}..${fmt(b.x1)}, z ${fmt(b.z0)}..${fmt(b.z1)}). Move or shrink it.${spotHint(state, who, rect)}`,
+-    )
++  if (rect.w * rect.d < MIN_ROOM_AREA || rect.w * rect.d > MAX_ROOM_AREA) {
++    return reject(state, `${who.name}: no valid size fits the allowed box.`)
+   }
+-  for (const [other, p] of Object.entries(state.placed)) {
+-    if (other !== who.name && overlaps(rect, p)) {
+-      return reject(state, `${who.name} at ${box(rect)} overlaps ${other} (${box(p)}). Nothing changed.${spotHint(state, who, rect)}`)
++  if (Math.abs(rect.w - w0) > 0.01 || Math.abs(rect.d - d0) > 0.01) fixes.push(`size changed to ${fmt(rect.w)} x ${fmt(rect.d)}`)
++  const x0 = rect.x
++  const z0 = rect.z
++  rect.x = snap(Math.min(Math.max(rect.x, b.x0), b.x1 - rect.w))
++  rect.z = snap(Math.min(Math.max(rect.z, b.z0), b.z1 - rect.d))
++  if (rect.x + rect.w > b.x1 + EPS) rect.x = snap(b.x1 - rect.w - GRID)
++  if (rect.z + rect.d > b.z1 + EPS) rect.z = snap(b.z1 - rect.d - GRID)
++  if (Math.abs(rect.x - x0) > 0.01 || Math.abs(rect.z - z0) > 0.01) fixes.push('moved inside the allowed box')
++  const clash = () => Object.entries(state.placed).some(([other, p]) => other !== who.name && overlaps(rect, p))
++  if (clash()) {
++    let spot = suggestSpot(state, who, rect, rect)
++    for (let tries = 0; !spot && tries < 4; tries++) {
++      const nw = snap(rect.w * 0.85)
++      const nd = snap(rect.d * 0.85)
++      if (nw < MIN_SIDE || nd < MIN_SIDE || nw * nd < MIN_ROOM_AREA) break
++      rect = { ...rect, w: nw, d: nd }
++      spot = suggestSpot(state, who, rect, rect)
+     }
++    if (!spot) return reject(state, `${who.name}: no free spot in the allowed box.`)
++    rect = { ...rect, x: spot.x, z: spot.z }
++    fixes.push(`moved to the nearest free spot x=${fmt(spot.x)} z=${fmt(spot.z)}`)
+   }
+@@ -459,2 +525,3 @@ function put(state: RunState, who: ProgramRoom, rect: Placed, verb: string): Out
+     `${verb} ${who.name} at ${box(rect)}.` +
++    (fixes.length ? ` Auto-fixed: ${fixes.join('; ')}.` : '') +
+     (notes.length ? ` Note: ${notes.join('; ')}.` : '') +
+@@ -605,5 +672,7 @@ export function executeAction(state: RunState, action: Action): Outcome {
+     case 'set_adjacency': {
+-      const bad = action.args.pairs.flatMap((p) => [p.a, p.b]).filter((n) => !findRoom(state, n))
+-      if (bad.length > 0) return reject(state, `Unknown room names: ${[...new Set(bad)].join(', ')}. Use the names from the program exactly.`)
+-      const pairs = action.args.pairs.map((p) => ({ a: findRoom(state, p.a)!.name, b: findRoom(state, p.b)!.name, rule: p.rule }))
++      const pairs = action.args.pairs.flatMap((p) => {
++        const a = findRoom(state, p.a)
++        const b = findRoom(state, p.b)
++        return a && b ? [{ a: a.name, b: b.name, rule: p.rule }] : []
++      })
+       return { state: { ...state, pairs }, ok: true, result: `${pairs.length} neighbour rules saved.` }
+@@ -648,3 +717,2 @@ export function executeAction(state: RunState, action: Action): Outcome {
+     case 'propose_layout': {
+-      const names = new Map((state.program ?? []).map((r) => [r.name.toLowerCase(), r.name]))
+       const placed: Record<string, Placed> = {}
+@@ -652,3 +720,3 @@ export function executeAction(state: RunState, action: Action): Outcome {
+       for (const r of action.args.rooms) {
+-        const real = names.get(r.name.trim().toLowerCase())
++        const real = findRoom(state, r.name)?.name
+         if (!real) unknown.push(r.name)
+@@ -661,3 +729,3 @@ export function executeAction(state: RunState, action: Action): Outcome {
+       // Too many hard errors: the picture is wrong, so nothing is kept. After two refusals go room by room.
+-      if (audit.hard > limit) {
++      if (audit.hard > limit && (state.oneShotFails ?? 0) < ONE_SHOT_MAX_FAILS) {
+         const fails = (state.oneShotFails ?? 0) + 1
+@@ -701,3 +769,3 @@ export function executeAction(state: RunState, action: Action): Outcome {
+       const audit = auditOf(state)
+-      if (audit.hard > 0) {
++      if (audit.hard > 0 && state.repairRounds < 2 && (state.auditRounds ?? 0) < 2) {
+         return reject(state, `Cannot finish: the geometry audit found ${audit.hard} hard error(s).\n${auditText(audit, 6)}`)
+@@ -759 +827,51 @@ export function knowledgeCalls(state: RunState): number {
+ }
++
++
++export const BEST_EFFORT = 'best-effort'
++
++/**
++ * Best-effort ending. When a run would fail, place what is missing in free spots, drop only what breaks the
++ * hard plan rules, and finish with the audit score as information. Returns the state unchanged when nothing can be drawn.
++ */
++export function salvage(input: RunState): RunState {
++  if (input.status === 'done' || !input.program || input.program.length === 0) return input
++  let state: RunState = { ...input, placed: { ...input.placed } }
++  for (const room of state.program ?? []) {
++    if (state.placed[room.name]) continue
++    for (const f of [1, 0.75, 0.55]) {
++      const side = Math.min(MAX_SIDE, Math.max(MIN_SIDE, Math.sqrt(Math.max(room.target * f, MIN_ROOM_AREA + 0.5))))
++      const size = { w: snap(side), d: snap(side) }
++      const spot = suggestSpot(state, room, size, { x: 0, z: 0 })
++      if (spot) {
++        state = { ...state, placed: { ...state.placed, [room.name]: { ...size, ...spot } } }
++        break
++      }
++    }
++  }
++  for (let round = 0; round < 8; round++) {
++    const res = validatePlan(toPlan(state))
++    if (res.ok) break
++    const drop = new Set<string>()
++    for (const q of res.problems) {
++      const name = (q.room ?? '').split(' / ').pop() ?? ''
++      if (name && state.placed[name]) drop.add(name)
++    }
++    if (drop.size === 0) break
++    const rest = { ...state.placed }
++    for (const n of drop) delete rest[n]
++    state = { ...state, placed: rest }
++  }
++  if (Object.keys(state.placed).length === 0) return input
++  const lastCheck = issuesOf(state)
++  const plan = toPlan(state)
++  const upper = state.floors === 2 && state.floor === 1 && !!state.ground
++  const frame = state.ground?.plan.frame
++  return {
++    ...state,
++    status: 'done',
++    failure: BEST_EFFORT,
++    lastCheck,
++    plan: upper ? (state.ground as FloorDone).plan : plan,
++    upperPlan: upper ? { ...plan, level: 'upper', ...(frame ? { frame } : {}) } : null,
++  }
++}

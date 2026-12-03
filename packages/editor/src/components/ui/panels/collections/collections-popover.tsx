@@ -250,7 +250,7 @@ export function CollectionsPopover({ nodeIds, children }: CollectionsPopoverProp
 
                       {/* Name + count — clicking toggles membership */}
                       <button
-                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                        className="flex min-w-0 flex-1 items-center gap-1.5 text-start"
                         onClick={() => toggleMembership(collection.id)}
                         type="button"
                       >
@@ -329,7 +329,7 @@ export function CollectionsPopover({ nodeIds, children }: CollectionsPopoverProp
 
                     {/* Expanded member list */}
                     {isExpanded && (
-                      <ul className="flex flex-col gap-0.5 pr-3 pb-1 pl-6">
+                      <ul className="flex flex-col gap-0.5 pe-3 pb-1 ps-6">
                         {collection.nodeIds.map((nid) => {
                           const n = nodes[nid]
                           return (

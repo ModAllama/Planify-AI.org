@@ -116,7 +116,7 @@ export function MaterialPicker({
             <div className="flex aspect-square w-full items-center justify-center rounded-lg border border-border/45 border-dashed">
               <Plus className="size-5 text-muted-foreground group-hover:text-foreground" />
             </div>
-            <span className="truncate px-0.5 text-left font-medium text-[11px] text-muted-foreground group-hover:text-foreground">
+            <span className="truncate px-0.5 text-start font-medium text-[11px] text-muted-foreground group-hover:text-foreground">
               New material
             </span>
           </button>
@@ -142,7 +142,7 @@ export function MaterialPicker({
                 role="img"
                 style={materialSwatchStyle(getMaterialSwatch(item))}
               />
-              <span className="truncate px-0.5 text-left font-medium text-[11px] text-muted-foreground group-hover:text-foreground">
+              <span className="truncate px-0.5 text-start font-medium text-[11px] text-muted-foreground group-hover:text-foreground">
                 {item.label}
               </span>
             </button>

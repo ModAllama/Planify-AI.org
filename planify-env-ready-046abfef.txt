@@ -1,0 +1,79 @@
+# ============================================================================
+# Planify editor - complete .env (save this file as ".env" at the repo root,
+# next to package.json, e.g. E:\2026\pascalorg-editor\editor\.env)
+#
+# Fill in the two PASTE_... placeholders with your own keys, keep everything
+# else as is, then fully restart the dev server (env is read only at startup):
+#   Ctrl+C the running server, then:  bun run dev
+# Afterwards open http://localhost:3002/api/agent/status to confirm what the
+# server actually loaded (it never shows the key itself).
+# ============================================================================
+
+# --- Sanad provider: OpenRouter, free models -------------------------------
+# With LLM_PROVIDER set, the preset owns the endpoint: any leftover
+# LLM_BASE_URL / LLM_AGENT_MODEL lines are ignored on purpose.
+LLM_PROVIDER=openrouter
+LLM_API_KEY=PASTE_YOUR_OPENROUTER_KEY_HERE
+# openrouter/free routes each request to an available free model (and accepts images).
+LLM_MODEL=openrouter/free
+# Extra models tried, in order, when the main one fails. Leave empty to rely on the router.
+LLM_FALLBACK_MODELS=
+
+# --- Request budgets ---------------------------------------------------------
+LLM_MAX_TOKENS=2500
+LLM_TIMEOUT_MS=30000
+LLM_TOTAL_MS=75000
+# Design-agent steps (one model call per step).
+LLM_STEP_MAX_TOKENS=700
+LLM_STEP_TIMEOUT_MS=25000
+LLM_STEP_TOTAL_MS=50000
+
+# --- Agent features ----------------------------------------------------------
+# Sanad can use the editor tools (draw walls, place rooms, ...). Keep on.
+PASCAL_AGENT_TOOLS=true
+
+# ============================================================================
+# Everything below is OPTIONAL and commented out. Uncomment only if needed.
+# ============================================================================
+
+# --- Alternative provider: Groq (free tier) ----------------------------------
+# Comment the OpenRouter block above, then use:
+# LLM_PROVIDER=groq
+# LLM_API_KEY=PASTE_YOUR_GROQ_KEY_HERE
+# LLM_MODEL=llama-3.3-70b-versatile
+
+# --- No preset: any OpenAI-compatible endpoint -------------------------------
+# Only read when LLM_PROVIDER is NOT set. A stale line here used to break Sanad.
+# LLM_BASE_URL=https://your-endpoint/v1
+# LLM_API_KEY=PASTE_YOUR_KEY_HERE
+# LLM_MODEL=your-model-id
+
+# --- Key fallbacks (rarely needed) -------------------------------------------
+# If LLM_API_KEY is empty, the code tries the preset's own variable, then OPENAI_API_KEY.
+# OPENROUTER_API_KEY=PASTE_YOUR_OPENROUTER_KEY_HERE
+# GROQ_API_KEY=PASTE_YOUR_GROQ_KEY_HERE
+# OPENAI_API_KEY=PASTE_YOUR_OPENAI_KEY_HERE
+
+# --- Separate models for specific jobs (default: the chat models) ------------
+# Ignored while LLM_PROVIDER is set, so old ids from another provider cannot
+# hijack the agent. Use only in the no-preset setup.
+# LLM_AGENT_MODEL=...
+# LLM_AGENT_FALLBACK_MODELS=...
+# Vision model for image attachments (default: the chat models).
+# LLM_VISION_MODEL=...
+# LLM_VISION_FALLBACK_MODELS=...
+
+# --- Tuning (defaults are sensible) ------------------------------------------
+# Reasoning effort: off (default) | low | medium | high | default (send nothing).
+# Reasoning tokens count against max_tokens; a thinking model can return an empty answer.
+# LLM_REASONING_EFFORT=off
+# Models that accept response_format=json. * sends it to every model.
+# LLM_JSON_MODELS=
+# Embedding model, used later for RAG. Not used yet.
+# LLM_EMBED_MODEL=...
+
+# --- Editor hosting (local development needs none of these) ------------------
+# PORT is 3002 by default (set in .env.defaults).
+# PASCAL_PUBLIC_URL=http://localhost:3002
+# PASCAL_ADMIN_PASSWORD=change-me
+# PASCAL_SCENE_API_TOKEN=change-me-too

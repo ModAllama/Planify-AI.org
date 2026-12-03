@@ -1,18 +1,79 @@
 'use client'
 
 import { usePascalI18n } from '@pascal-app/core'
-import { useEditor } from '@pascal-app/editor'
-import { Eye, Pencil, Share2 } from 'lucide-react'
+import {
+  getHistoryCommandState,
+  runRedo,
+  runUndo,
+  subscribeHistoryCommandState,
+  useEditor,
+} from '@pascal-app/editor'
+import { Eye, Pencil, Redo2, Share2, Undo2 } from 'lucide-react'
 import Link from 'next/link'
-import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { PascalMark } from './app-shell'
+import { LanguageSwitcher } from './language-switcher'
 import { SharePanel } from './share-panel'
+import { ThemeToggleButton } from './theme-toggle-button'
 
 interface EditorNavbarProps {
   sceneId: string
   name: string
   /** Persists a new project name; resolves once the server has answered. */
   onRename: (name: string) => Promise<void>
+}
+
+/** Undo and redo in the middle of the top bar. Same history as Ctrl+Z / Ctrl+Shift+Z. */
+function HistoryButtons() {
+  const i18n = usePascalI18n()
+  const canUndo = useSyncExternalStore(
+    subscribeHistoryCommandState,
+    () => getHistoryCommandState().canUndo,
+    () => false,
+  )
+  const canRedo = useSyncExternalStore(
+    subscribeHistoryCommandState,
+    () => getHistoryCommandState().canRedo,
+    () => false,
+  )
+  const button =
+    'flex h-8 w-8 items-center justify-center rounded-lg border border-border transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-35'
+  const undoLabel = i18n._({ id: 'app.editorNavbar.undo', message: 'Undo' })
+  const redoLabel = i18n._({ id: 'app.editorNavbar.redo', message: 'Redo' })
+  return (
+    <div
+      className="-translate-x-1/2 absolute left-1/2 flex items-center gap-1.5"
+      dir="ltr"
+    >
+      <button
+        aria-label={undoLabel}
+        className={button}
+        disabled={!canUndo}
+        onClick={() => void runUndo()}
+        title={undoLabel}
+        type="button"
+      >
+        <Undo2 className="h-4 w-4" />
+      </button>
+      <button
+        aria-label={redoLabel}
+        className={button}
+        disabled={!canRedo}
+        onClick={() => void runRedo()}
+        title={redoLabel}
+        type="button"
+      >
+        <Redo2 className="h-4 w-4" />
+      </button>
+    </div>
+  )
 }
 
 export function EditorNavbar({ sceneId, name, onRename }: EditorNavbarProps) {
@@ -59,7 +120,7 @@ export function EditorNavbar({ sceneId, name, onRename }: EditorNavbarProps) {
   }
 
   return (
-    <nav className="flex h-12 shrink-0 items-center gap-2 border-border/30 border-b bg-sidebar px-2 lg:px-3">
+    <nav className="relative flex h-12 shrink-0 items-center gap-2 border-border/30 border-b bg-sidebar px-2 lg:px-3">
       <div className="flex min-w-0 items-center gap-1.5 lg:gap-2">
         <Link
           aria-label={i18n._({ id: 'app.editorNavbar.allProjects', message: 'All projects' })}
@@ -86,7 +147,7 @@ export function EditorNavbar({ sceneId, name, onRename }: EditorNavbarProps) {
             />
           ) : (
             <button
-              className="group/title flex h-7 max-w-full items-center gap-1.5 rounded-md px-2 text-left transition-colors hover:bg-accent/50"
+              className="group/title flex h-7 max-w-full items-center gap-1.5 rounded-md px-2 text-start transition-colors hover:bg-accent/50"
               onClick={startEditing}
               title={i18n._({ id: 'app.editorNavbar.renameProject', message: 'Rename project' })}
               type="button"
@@ -98,7 +159,13 @@ export function EditorNavbar({ sceneId, name, onRename }: EditorNavbarProps) {
         </div>
       </div>
 
+      <ThemeToggleButton />
+
+      <HistoryButtons />
+
       <div className="flex-1" />
+
+      <LanguageSwitcher />
 
       <button
         aria-label={i18n._({ id: 'app.editorNavbar.preview', message: 'Preview' })}

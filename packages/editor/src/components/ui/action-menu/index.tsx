@@ -14,6 +14,7 @@ import { CameraActions } from './camera-actions'
 import { ControlModes } from './control-modes'
 import { FollowPascalPill } from './follow-pascal-pill'
 import { type ActionMenuPlacement, ActionMenuPlacementProvider } from '@pascal-app/viewer/ui'
+import { uiFlag } from './../../../lib/ui-flags'
 import { SecondaryToggles } from './view-toggles'
 
 // Mobile bottom offset matches the viewer's overlap behind the sheet's
@@ -101,8 +102,12 @@ export function ActionMenu({
           ) : (
             <div className="flex items-center justify-center gap-1 px-2 py-1.5">
               <ControlModes pointAskIcon={pointAskIcon} />
-              <div className="mx-1 h-5 w-px bg-border" />
-              <SecondaryToggles />
+              {uiFlag('referenceUploads') ? (
+                <>
+                  <div className="mx-1 h-5 w-px bg-border" />
+                  <SecondaryToggles />
+                </>
+              ) : null}
               <div className="mx-1 h-5 w-px bg-border" />
               <CameraActions />
             </div>

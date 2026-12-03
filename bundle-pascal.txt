@@ -1,0 +1,855 @@
+﻿===== E:\2026\pascalorg-editor\editor\apps\editor\app\api\agent\chat\route.ts =====
+import { handleChatDelete, handleChatGet, handleChatPost } from '@/lib/agent-chat'
+import { getAgentStore } from '@/lib/agent-store-server'
+import { chatWithFallback, readLlmConfig } from '@/lib/llm'
+
+export const dynamic = 'force-dynamic'
+export const runtime = 'nodejs'
+
+const NO_STORE = { 'cache-control': 'no-store' }
+
+function reply(result: { status: number; body: unknown }) {
+  return Response.json(result.body, { status: result.status, headers: NO_STORE })
+}
+
+async function withStore<T>(
+  work: (store: Awaited<ReturnType<typeof getAgentStore>>) => Promise<T> | T,
+) {
+  try {
+    return await work(await getAgentStore())
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause)
+    return Response.json(
+      { error: 'agent_store_unavailable', detail: message },
+      { status: 500, headers: NO_STORE },
+    )
+  }
+}
+
+/** GET /api/agent/chat?projectId=ID[&conversationId=ID]  history of a project */
+export async function GET(request: Request) {
+  const url = new URL(request.url)
+  return withStore((store) =>
+    reply(
+      handleChatGet(
+        store,
+        url.searchParams.get('projectId'),
+        url.searchParams.get('conversationId'),
+      ),
+    ),
+  )
+}
+
+/** POST /api/agent/chat  { projectId, message, conversationId? | newConversation? } */
+export async function POST(request: Request) {
+  let body: unknown
+  try {
+    body = await request.json()
+  } catch {
+    return Response.json({ error: 'invalid_request' }, { status: 400, headers: NO_STORE })
+  }
+  return withStore(async (store) => {
+    const config = readLlmConfig()
+    return reply(
+      await handleChatPost(store, body, (messages) =>
+        chatWithFallback(config, messages, { maxTokens: 1200 }),
+      ),
+    )
+  })
+}
+
+/** DELETE /api/agent/chat?projectId=ID&conversationId=ID */
+export async function DELETE(request: Request) {
+  const url = new URL(request.url)
+  return withStore((store) =>
+    reply(
+      handleChatDelete(
+        store,
+        url.searchParams.get('projectId'),
+        url.searchParams.get('conversationId'),
+      ),
+    ),
+  )
+}
+===== E:\2026\pascalorg-editor\editor\apps\editor\app\api\agent\health\route.ts =====
+import { describeLlm, pingLlm, readLlmConfig } from '@/lib/llm'
+
+export const dynamic = 'force-dynamic'
+
+/**
+ * GET /api/agent/health        settings check only (no network call)
+ * GET /api/agent/health?ping=1 also sends one tiny request to the model
+ *
+ * Never returns the API key. Behind the self-host login on non-local hosts.
+ */
+export async function GET(request: Request) {
+  const config = readLlmConfig()
+  const status = describeLlm(config)
+  const wantsPing = new URL(request.url).searchParams.get('ping') === '1'
+  const ping = wantsPing && status.ok ? await pingLlm(config) : undefined
+  return Response.json(
+    { ...status, ping },
+    { status: 200, headers: { 'cache-control': 'no-store' } },
+  )
+}
+===== apps\editor\lib\agent-chat.ts =====
+import { z } from 'zod'
+import {
+  type AgentStore,
+  type ConversationRow,
+  DEFAULT_CONVERSATION_TITLE,
+  type MessageRow,
+} from './agent-store'
+import type { Attempt, ChatMessage, ChatResult } from './llm'
+
+export const PROJECT_ID = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/)
+
+export const chatRequestSchema = z.object({
+  projectId: PROJECT_ID,
+  conversationId: z.string().min(1).max(100).optional(),
+  newConversation: z.boolean().optional(),
+  message: z.string().trim().min(1).max(8000),
+})
+
+export const SYSTEM_PROMPT = [
+  'You are the design assistant inside Pascal, a floor plan and 3D building editor, used mostly for villas in Saudi Arabia.',
+  'Answer in the language the user writes in (Arabic or English). Be short and concrete.',
+  'You cannot change the plan yet and you cannot read the building code yet. Do not claim you did, and do not state building-code numbers. If asked for code values, say they are not loaded yet.',
+].join(' ')
+
+const PROMPT_WINDOW = 20
+
+export type ChatFn = (messages: ChatMessage[]) => Promise<ChatResult>
+
+export type HandlerResult = { status: number; body: unknown }
+
+function titleFrom(text: string): string {
+  const oneLine = text.replace(/\s+/g, ' ').trim()
+  return oneLine.length > 60 ? `${oneLine.slice(0, 60)}â€¦` : oneLine
+}
+
+export function handleChatPost(
+  store: AgentStore,
+  rawBody: unknown,
+  chat: ChatFn,
+): Promise<HandlerResult> {
+  return (async () => {
+    const parsed = chatRequestSchema.safeParse(rawBody)
+    if (!parsed.success) return { status: 400, body: { error: 'invalid_request' } }
+    const { projectId, conversationId, newConversation, message } = parsed.data
+
+    let conversation: ConversationRow | null
+    if (conversationId) {
+      conversation = store.getConversation(conversationId)
+      if (!conversation || conversation.projectId !== projectId) {
+        return { status: 404, body: { error: 'conversation_not_found' } }
+      }
+    } else if (newConversation) {
+      conversation = store.createConversation(projectId)
+    } else {
+      conversation = store.latestConversation(projectId) ?? store.createConversation(projectId)
+    }
+
+    const userMessage = store.appendMessage({
+      conversationId: conversation.id,
+      role: 'user',
+      content: message,
+    })
+    if (conversation.title === DEFAULT_CONVERSATION_TITLE) {
+      store.renameConversation(conversation.id, titleFrom(message))
+    }
+
+    const history = store.promptWindow(conversation.id, PROMPT_WINDOW)
+    const result = await chat([{ role: 'system', content: SYSTEM_PROMPT }, ...history])
+
+    if (!result.ok) {
+      // The user's message stays saved so the panel can offer a retry.
+      return {
+        status: 502,
+        body: {
+          error: result.error,
+          attempts: result.attempts,
+          conversationId: conversation.id,
+          userMessage,
+        },
+      }
+    }
+    const assistantMessage = store.appendMessage({
+      conversationId: conversation.id,
+      role: 'assistant',
+      content: result.reply,
+      modelUsed: result.model,
+      usedFallback: result.usedFallback,
+      attempts: result.attempts as Attempt[],
+    })
+    return {
+      status: 200,
+      body: { conversationId: conversation.id, userMessage, assistantMessage },
+    }
+  })()
+}
+
+export function handleChatGet(
+  store: AgentStore,
+  projectId: string | null,
+  conversationId: string | null,
+): HandlerResult {
+  if (!projectId || !PROJECT_ID.safeParse(projectId).success) {
+    return { status: 400, body: { error: 'invalid_request' } }
+  }
+  const conversations = store.listConversations(projectId)
+  let conversation: ConversationRow | null = null
+  if (conversationId) {
+    conversation = store.getConversation(conversationId)
+    if (!conversation || conversation.projectId !== projectId) {
+      return { status: 404, body: { error: 'conversation_not_found' } }
+    }
+  } else {
+    conversation = conversations[0] ?? null
+  }
+  const messages: MessageRow[] = conversation ? store.listMessages(conversation.id) : []
+  return { status: 200, body: { conversation, conversations, messages } }
+}
+
+export function handleChatDelete(
+  store: AgentStore,
+  projectId: string | null,
+  conversationId: string | null,
+): HandlerResult {
+  if (!projectId || !conversationId || !PROJECT_ID.safeParse(projectId).success) {
+    return { status: 400, body: { error: 'invalid_request' } }
+  }
+  const conversation = store.getConversation(conversationId)
+  if (!conversation || conversation.projectId !== projectId) {
+    return { status: 404, body: { error: 'conversation_not_found' } }
+  }
+  store.deleteConversation(conversationId)
+  return { status: 200, body: { deleted: true } }
+}
+===== apps\editor\lib\llm.ts =====
+// Server-only LLM settings. Never import this from a client component and never
+// prefix these variables with NEXT_PUBLIC_: the API key must stay on the server.
+//
+//   LLM_BASE_URL     OpenAI-compatible base URL (default: OpenRouter)
+//   LLM_API_KEY      the key (falls back to OPENAI_API_KEY)
+//   LLM_MODEL        model id; change this one line to swap models
+//   LLM_FALLBACK_MODELS  comma-separated model ids tried in order when the main one fails
+//   LLM_EMBED_MODEL  embedding model id (used later for RAG)
+
+export const DEFAULT_LLM_BASE_URL = 'https://openrouter.ai/api/v1'
+
+type Env = Record<string, string | undefined>
+
+export type LlmConfig = {
+  baseUrl: string
+  baseUrlError: string | null
+  apiKey: string | null
+  keySource: 'LLM_API_KEY' | 'OPENAI_API_KEY' | null
+  model: string | null
+  fallbackModels: string[]
+  embedModel: string | null
+}
+
+function clean(value: string | undefined): string | null {
+  const trimmed = value?.trim()
+  return trimmed ? trimmed : null
+}
+
+export function readLlmConfig(env: Env = process.env): LlmConfig {
+  const rawBase = clean(env.LLM_BASE_URL) ?? DEFAULT_LLM_BASE_URL
+  let baseUrl = rawBase.replace(/\/+$/, '')
+  let baseUrlError: string | null = null
+  try {
+    const parsed = new URL(baseUrl)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      baseUrlError = 'LLM_BASE_URL must start with http:// or https://'
+    }
+  } catch {
+    baseUrlError = 'LLM_BASE_URL is not a valid URL'
+    baseUrl = DEFAULT_LLM_BASE_URL
+  }
+  const primary = clean(env.LLM_API_KEY)
+  const fallback = clean(env.OPENAI_API_KEY)
+  return {
+    baseUrl,
+    baseUrlError,
+    apiKey: primary ?? fallback,
+    keySource: primary ? 'LLM_API_KEY' : fallback ? 'OPENAI_API_KEY' : null,
+    model: clean(env.LLM_MODEL),
+    fallbackModels: (env.LLM_FALLBACK_MODELS ?? '')
+      .split(',')
+      .map((m) => m.trim())
+      .filter((m, i, all) => m !== '' && m !== clean(env.LLM_MODEL) && all.indexOf(m) === i),
+    embedModel: clean(env.LLM_EMBED_MODEL),
+  }
+}
+
+export type LlmStatus = {
+  ok: boolean
+  configured: boolean
+  missing: string[]
+  provider: string
+  model: string | null
+  fallbackModels: string[]
+  embedModel: string | null
+  keyPresent: boolean
+  keySource: string | null
+  problems: string[]
+}
+
+/** What the health route may show. It never contains the key or any part of it. */
+export function describeLlm(config: LlmConfig): LlmStatus {
+  const missing: string[] = []
+  if (!config.apiKey) missing.push('LLM_API_KEY (or OPENAI_API_KEY)')
+  if (!config.model) missing.push('LLM_MODEL')
+  const problems = config.baseUrlError ? [config.baseUrlError] : []
+  let provider = config.baseUrl
+  try {
+    provider = new URL(config.baseUrl).host
+  } catch {}
+  return {
+    ok: missing.length === 0 && problems.length === 0,
+    configured: missing.length === 0,
+    missing,
+    provider,
+    model: config.model,
+    fallbackModels: config.fallbackModels,
+    embedModel: config.embedModel,
+    keyPresent: config.apiKey !== null,
+    keySource: config.keySource,
+    problems,
+  }
+}
+
+function scrub(text: string, secret: string | null): string {
+  let out = secret ? text.split(secret).join('[key]') : text
+  out = out.replace(/\s+/g, ' ').trim()
+  return out.length > 300 ? `${out.slice(0, 300)}â€¦` : out
+}
+
+export type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string }
+
+export type Attempt = {
+  model: string
+  ok: boolean
+  status: number | null
+  reason:
+    | 'ok'
+    | 'empty_reply'
+    | 'rate_limited'
+    | 'server_error'
+    | 'bad_model'
+    | 'auth'
+    | 'network'
+    | 'other'
+  latencyMs: number
+  detail?: string
+}
+
+export type ChatResult =
+  | { ok: true; model: string; reply: string; usedFallback: boolean; attempts: Attempt[] }
+  | { ok: false; error: string; attempts: Attempt[] }
+
+function classify(status: number): Attempt['reason'] {
+  if (status === 429) return 'rate_limited'
+  if (status >= 500) return 'server_error'
+  if (status === 401 || status === 403) return 'auth'
+  if (status === 400 || status === 404) return 'bad_model'
+  return 'other'
+}
+
+async function askOnce(
+  config: LlmConfig,
+  model: string,
+  messages: ChatMessage[],
+  maxTokens: number,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+): Promise<{ attempt: Attempt; reply: string }> {
+  const started = Date.now()
+  try {
+    const response = await fetchImpl(`${config.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${config.apiKey}` },
+      body: JSON.stringify({ model, max_tokens: maxTokens, messages }),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    const text = await response.text()
+    const latencyMs = Date.now() - started
+    if (!response.ok) {
+      return {
+        reply: '',
+        attempt: {
+          model,
+          ok: false,
+          status: response.status,
+          reason: classify(response.status),
+          latencyMs,
+          detail: scrub(text, config.apiKey),
+        },
+      }
+    }
+    let reply = ''
+    try {
+      const json = JSON.parse(text) as { choices?: { message?: { content?: unknown } }[] }
+      const content = json.choices?.[0]?.message?.content
+      reply = typeof content === 'string' ? content.trim() : ''
+    } catch {
+      return {
+        reply: '',
+        attempt: {
+          model,
+          ok: false,
+          status: response.status,
+          reason: 'other',
+          latencyMs,
+          detail: 'Provider reply was not JSON',
+        },
+      }
+    }
+    if (reply === '') {
+      return {
+        reply,
+        attempt: { model, ok: false, status: response.status, reason: 'empty_reply', latencyMs },
+      }
+    }
+    return { reply, attempt: { model, ok: true, status: response.status, reason: 'ok', latencyMs } }
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause)
+    return {
+      reply: '',
+      attempt: {
+        model,
+        ok: false,
+        status: null,
+        reason: 'network',
+        latencyMs: Date.now() - started,
+        detail: scrub(message, config.apiKey),
+      },
+    }
+  }
+}
+
+/**
+ * Ask the main model; on 429, 5xx, a network error, a bad model id or an empty
+ * reply, try the next model in LLM_FALLBACK_MODELS. A rejected key (401/403)
+ * stops at once, since every model would fail the same way. The result says
+ * which model answered and lists every attempt.
+ */
+export async function chatWithFallback(
+  config: LlmConfig,
+  messages: ChatMessage[],
+  options: { maxTokens?: number; timeoutMs?: number; fetchImpl?: typeof fetch } = {},
+): Promise<ChatResult> {
+  const attempts: Attempt[] = []
+  const models = [config.model, ...config.fallbackModels].filter((m): m is string => m !== null)
+  if (!config.apiKey || models.length === 0 || config.baseUrlError) {
+    return { ok: false, error: 'LLM is not configured', attempts }
+  }
+  for (const [index, model] of models.entries()) {
+    const { attempt, reply } = await askOnce(
+      config,
+      model,
+      messages,
+      options.maxTokens ?? 1024,
+      options.fetchImpl ?? fetch,
+      options.timeoutMs ?? 60_000,
+    )
+    attempts.push(attempt)
+    if (attempt.ok) return { ok: true, model, reply, usedFallback: index > 0, attempts }
+    if (attempt.reason === 'auth') {
+      return { ok: false, error: 'The API key was rejected (401/403)', attempts }
+    }
+  }
+  return { ok: false, error: 'No model produced a reply', attempts }
+}
+
+export type PingResult =
+  | {
+      ok: true
+      model: string
+      usedFallback: boolean
+      latencyMs: number
+      reply: string
+      attempts: Attempt[]
+    }
+  | { ok: false; latencyMs: number; error: string; attempts: Attempt[] }
+
+/** One tiny request through the same fallback path the chat will use. */
+export async function pingLlm(
+  config: LlmConfig,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 25_000,
+): Promise<PingResult> {
+  const started = Date.now()
+  const result = await chatWithFallback(
+    config,
+    [{ role: 'user', content: 'Reply with the single word OK.' }],
+    { maxTokens: 16, timeoutMs, fetchImpl },
+  )
+  const latencyMs = Date.now() - started
+  if (result.ok) {
+    return {
+      ok: true,
+      model: result.model,
+      usedFallback: result.usedFallback,
+      latencyMs,
+      reply: result.reply,
+      attempts: result.attempts,
+    }
+  }
+  return { ok: false, latencyMs, error: result.error, attempts: result.attempts }
+}
+===== apps\editor\components\assistant-panel.tsx =====
+'use client'
+
+import { useLocale } from '@pascal-app/core'
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+type Msg = {
+  id: string
+  role: 'user' | 'assistant' | 'system'
+  content: string
+  modelUsed: string | null
+  usedFallback: boolean
+}
+type Conv = { id: string; title: string }
+type Attempt = { model: string; ok: boolean; status: number | null; reason: string }
+
+const TEXT = {
+  en: {
+    title: 'Assistant',
+    newChat: 'New chat',
+    placeholder: 'Ask a questionâ€¦',
+    send: 'Send',
+    thinking: 'Thinkingâ€¦',
+    answeredBy: 'Answered by',
+    fallback: 'fallback model',
+    failed: 'No model answered. Your message is saved. Try again.',
+    unavailable: 'The assistant could not load. Check the dev server log.',
+    note: 'Answers only. The assistant cannot edit the plan or quote building-code values yet.',
+    history: 'Previous chats',
+    empty: 'No messages yet.',
+    delete: 'Delete this chat',
+    you: 'You',
+  },
+  ar: {
+    title: 'Ø§Ù„Ù…Ø³Ø§Ø¹Ø¯',
+    newChat: 'Ù…Ø­Ø§Ø¯Ø«Ø© Ø¬Ø¯ÙŠØ¯Ø©',
+    placeholder: 'Ø§ÙƒØªØ¨ Ø³Ø¤Ø§Ù„Ùƒâ€¦',
+    send: 'Ø¥Ø±Ø³Ø§Ù„',
+    thinking: 'Ø¬Ø§Ø±Ù Ø§Ù„ØªÙÙƒÙŠØ±â€¦',
+    answeredBy: 'Ø£Ø¬Ø§Ø¨',
+    fallback: 'Ù†Ù…ÙˆØ°Ø¬ Ø§Ø­ØªÙŠØ§Ø·ÙŠ',
+    failed: 'Ù„Ù… ÙŠØ¬Ø¨ Ø£ÙŠ Ù†Ù…ÙˆØ°Ø¬. Ø±Ø³Ø§Ù„ØªÙƒ Ù…Ø­ÙÙˆØ¸Ø©ØŒ Ø­Ø§ÙˆÙ„ Ù…Ø±Ø© Ø£Ø®Ø±Ù‰.',
+    unavailable: 'ØªØ¹Ø°Ø± ØªØ­Ù…ÙŠÙ„ Ø§Ù„Ù…Ø³Ø§Ø¹Ø¯. Ø±Ø§Ø¬Ø¹ Ø³Ø¬Ù„ Ø§Ù„Ø®Ø§Ø¯Ù….',
+    note: 'Ø¥Ø¬Ø§Ø¨Ø§Øª ÙÙ‚Ø·. Ø§Ù„Ù…Ø³Ø§Ø¹Ø¯ Ù„Ø§ ÙŠØ¹Ø¯Ù‘Ù„ Ø§Ù„Ù…Ø®Ø·Ø· ÙˆÙ„Ø§ ÙŠØ°ÙƒØ± Ù‚ÙŠÙ… ÙƒÙˆØ¯ Ø§Ù„Ø¨Ù†Ø§Ø¡ Ø¨Ø¹Ø¯.',
+    history: 'Ø§Ù„Ù…Ø­Ø§Ø¯Ø«Ø§Øª Ø§Ù„Ø³Ø§Ø¨Ù‚Ø©',
+    empty: 'Ù„Ø§ ØªÙˆØ¬Ø¯ Ø±Ø³Ø§Ø¦Ù„ Ø¨Ø¹Ø¯.',
+    delete: 'Ø­Ø°Ù Ù‡Ø°Ù‡ Ø§Ù„Ù…Ø­Ø§Ø¯Ø«Ø©',
+    you: 'Ø£Ù†Øª',
+  },
+} as const
+
+function projectIdFromPath(): string | null {
+  const match = window.location.pathname.match(/\/project\/([A-Za-z0-9_-]{1,100})/)
+  return match?.[1] ?? null
+}
+
+/**
+ * Assistant rail panel: plain Q&A with saved history per project.
+ * It only talks to /api/agent/chat. It cannot change the scene.
+ */
+export function AssistantPanel() {
+  const locale = useLocale()
+  const t = locale.startsWith('ar') ? TEXT.ar : TEXT.en
+  const dir = locale.startsWith('ar') ? 'rtl' : 'ltr'
+  const [projectId, setProjectId] = useState<string | null>(null)
+  const [conv, setConv] = useState<Conv | null>(null)
+  const [convs, setConvs] = useState<Conv[]>([])
+  const [messages, setMessages] = useState<Msg[]>([])
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [attempts, setAttempts] = useState<Attempt[]>([])
+  const endRef = useRef<HTMLDivElement>(null)
+
+  const load = useCallback(async (pid: string, conversationId?: string) => {
+    try {
+      const qs = new URLSearchParams({ projectId: pid })
+      if (conversationId) qs.set('conversationId', conversationId)
+      const res = await fetch(`/api/agent/chat?${qs}`, { cache: 'no-store' })
+      if (!res.ok) throw new Error(String(res.status))
+      const data = (await res.json()) as {
+        conversation: Conv | null
+        conversations: Conv[]
+        messages: Msg[]
+      }
+      setConv(data.conversation)
+      setConvs(data.conversations)
+      setMessages(data.messages)
+      setError(null)
+    } catch {
+      setError('unavailable')
+    }
+  }, [])
+
+  useEffect(() => {
+    const pid = projectIdFromPath()
+    setProjectId(pid)
+    if (pid) void load(pid)
+  }, [load])
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll when messages or busy change
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: 'end' })
+  }, [messages, busy])
+
+  const send = async (newConversation = false) => {
+    const text = draft.trim()
+    if (!projectId || !text || busy) return
+    setBusy(true)
+    setError(null)
+    setAttempts([])
+    try {
+      const res = await fetch('/api/agent/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          projectId,
+          message: text,
+          ...(conv && !newConversation ? { conversationId: conv.id } : {}),
+          ...(newConversation ? { newConversation: true } : {}),
+        }),
+      })
+      const data = (await res.json()) as { conversationId?: string; attempts?: Attempt[] }
+      if (!res.ok) setAttempts(data.attempts ?? [])
+      else setDraft('')
+      if (!res.ok) setError('failed')
+      await load(projectId, data.conversationId ?? conv?.id)
+    } catch {
+      setError('unavailable')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const startNew = () => {
+    setConv(null)
+    setMessages([])
+    setError(null)
+    setAttempts([])
+  }
+
+  const remove = async () => {
+    if (!projectId || !conv) return
+    await fetch(`/api/agent/chat?projectId=${projectId}&conversationId=${conv.id}`, {
+      method: 'DELETE',
+    })
+    await load(projectId)
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-2 p-3 text-sm" dir={dir}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-medium">{t.title}</span>
+        <div className="flex gap-2">
+          {conv ? (
+            <button
+              className="rounded border border-border px-2 py-1 text-xs hover:bg-accent"
+              onClick={remove}
+              type="button"
+            >
+              {t.delete}
+            </button>
+          ) : null}
+          <button
+            className="rounded border border-border px-2 py-1 text-xs hover:bg-accent"
+            onClick={startNew}
+            type="button"
+          >
+            {t.newChat}
+          </button>
+        </div>
+      </div>
+      <p className="text-muted-foreground text-xs">{t.note}</p>
+      {convs.length > 1 ? (
+        <select
+          aria-label={t.history}
+          className="rounded border border-border bg-background px-2 py-1 text-xs"
+          onChange={(e) => projectId && void load(projectId, e.target.value)}
+          value={conv?.id ?? ''}
+        >
+          {convs.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.title}
+            </option>
+          ))}
+        </select>
+      ) : null}
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
+        {messages.length === 0 && !busy ? <p className="text-muted-foreground">{t.empty}</p> : null}
+        {messages.map((m) => (
+          <div
+            className={
+              m.role === 'user' ? 'rounded bg-accent p-2' : 'rounded border border-border p-2'
+            }
+            key={m.id}
+          >
+            <div className="whitespace-pre-wrap break-words" dir="auto">
+              {m.content}
+            </div>
+            {m.role === 'assistant' && m.modelUsed ? (
+              <div className="mt-1 text-muted-foreground text-xs" dir="ltr">
+                {t.answeredBy}: {m.modelUsed}
+                {m.usedFallback ? ` (${t.fallback})` : ''}
+              </div>
+            ) : null}
+          </div>
+        ))}
+        {busy ? <p className="text-muted-foreground">{t.thinking}</p> : null}
+        <div ref={endRef} />
+      </div>
+      {error ? (
+        <div className="rounded border border-red-500/50 p-2 text-red-400 text-xs">
+          {error === 'failed' ? t.failed : t.unavailable}
+          {attempts.length > 0 ? (
+            <div className="mt-1 text-muted-foreground" dir="ltr">
+              {attempts.map((a) => `${a.model}: ${a.status ?? '-'} ${a.reason}`).join(' | ')}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void send()
+        }}
+      >
+        <textarea
+          className="min-h-[2.5rem] flex-1 resize-none rounded border border-border bg-background p-2"
+          dir="auto"
+          disabled={busy || !projectId}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              void send()
+            }
+          }}
+          placeholder={t.placeholder}
+          rows={2}
+          value={draft}
+        />
+        <button
+          className="rounded bg-primary px-3 text-primary-foreground disabled:opacity-50"
+          disabled={busy || !projectId || !draft.trim()}
+          type="submit"
+        >
+          {t.send}
+        </button>
+      </form>
+    </div>
+  )
+}
+===== packages\mcp\package.json =====
+{
+  "name": "@pascal-app/mcp",
+  "version": "1.1.6",
+  "description": "Model Context Protocol server for Pascal 3D editor",
+  "mcpName": "app.pascal/editor",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js",
+      "default": "./dist/server.js"
+    },
+    "./storage": {
+      "types": "./dist/storage/index.d.ts",
+      "import": "./dist/storage/index.js",
+      "default": "./dist/storage/index.js"
+    },
+    "./storage/types": {
+      "types": "./dist/storage/types.d.ts",
+      "import": "./dist/storage/types.js",
+      "default": "./dist/storage/types.js"
+    },
+    "./operations": {
+      "types": "./dist/operations/index.d.ts",
+      "import": "./dist/operations/index.js",
+      "default": "./dist/operations/index.js"
+    },
+    "./bridge": {
+      "types": "./dist/bridge/index.d.ts",
+      "import": "./dist/bridge/index.js",
+      "default": "./dist/bridge/index.js"
+    },
+    "./tools/*": {
+      "types": "./dist/tools/*.d.ts",
+      "import": "./dist/tools/*.js",
+      "default": "./dist/tools/*.js"
+    }
+  },
+  "bin": {
+    "pascal-mcp": "dist/bin/pascal-mcp.js"
+  },
+  "files": [
+    "dist",
+    "examples",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "tsc --build && bun ../../scripts/fix-node-esm-imports.ts ../core/dist && bun ../../scripts/fix-node-esm-imports.ts ../geometry-script/dist && bun ../../scripts/fix-node-esm-imports.ts dist",
+    "dev": "tsc --build --watch",
+    "start": "bun dist/bin/pascal-mcp.js",
+    "test": "bun test",
+    "smoke": "bun run scripts/smoke.ts",
+    "smoke:node": "node dist/bin/pascal-mcp.js --help",
+    "prepublishOnly": "bun run build && bun test && bun run smoke:node"
+  },
+  "peerDependencies": {
+    "@pascal-app/core": "^1.1.6"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "@pascal-app/geometry-script": "^1.1.6",
+    "@pascal-app/lingo": "^0.5.0",
+    "zod": ">=4.6.7 <4.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@pascal-app/core": "^1.1.6",
+    "@pascal/typescript-config": "*",
+    "@types/node": "^26.6.6",
+    "typescript": "7.0.2"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "pascal",
+    "3d",
+    "building",
+    "editor",
+    "ai"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pascalorg/editor.git",
+    "directory": "packages/mcp"
+  },
+  "license": "MIT",
+  "homepage": "https://editor.pascal.app/docs/developers/mcp",
+  "bugs": "https://github.com/pascalorg/editor/issues"
+}

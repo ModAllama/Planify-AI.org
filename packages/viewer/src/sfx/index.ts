@@ -14,5 +14,6 @@ export {
   stopSoundLoop,
   updateSoundVolumes,
 } from './player'
+export { getSoundPack, type SoundPack, setSoundPack, useSoundPack } from './sound-pack'
 export { SOUNDS, type SoundName } from './sounds'
 export { useViewerUiSounds } from './use-viewer-ui-sounds'

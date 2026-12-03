@@ -1,0 +1,128 @@
+diff --git a/apps/editor/lib/design-state.ts b/apps/editor/lib/design-state.ts
+index a32ba86..ceb3638 100644
+--- a/apps/editor/lib/design-state.ts
++++ b/apps/editor/lib/design-state.ts
+@@ -1,5 +1,5 @@
+ import { z } from 'zod'
+-import type { Plan } from './agent-plan'
++import { MAX_ROOM_AREA, MIN_ROOM_AREA, type Plan, validatePlan } from './agent-plan'
+ import { checkDesign, type Kind, MIN_SHARED, sharedWall } from './design-rules'
+ 
+ // The design agent's state and tools (step 7B4, agent loop). Pure module: no server imports.
+@@ -389,6 +389,14 @@ function put(state: RunState, who: ProgramRoom, rect: Placed, verb: string): Out
+   if (rect.w < MIN_SIDE || rect.d < MIN_SIDE || rect.w > MAX_SIDE || rect.d > MAX_SIDE) {
+     return reject(state, `${who.name}: sides must be ${MIN_SIDE}..${MAX_SIDE} m (got ${fmt(rect.w)} x ${fmt(rect.d)})`)
+   }
++  const rectArea = rect.w * rect.d
++  if (rectArea < MIN_ROOM_AREA || rectArea > MAX_ROOM_AREA) {
++    const side = Math.ceil(Math.sqrt(MIN_ROOM_AREA) * 10) / 10
++    return reject(
++      state,
++      `${who.name}: area ${fmt(rectArea)} m2 is outside the allowed ${MIN_ROOM_AREA}..${MAX_ROOM_AREA} m2 (hard rule, the final plan is refused otherwise). Make it bigger, for example ${fmt(Math.max(rect.w, side))} x ${fmt(Math.max(rect.d, Math.ceil((MIN_ROOM_AREA / Math.max(rect.w, side)) * 10) / 10))}, or smaller than the maximum.`,
++    )
++  }
+   if (rect.x < b.x0 - EPS || rect.z < b.z0 - EPS || rect.x + rect.w > b.x1 + EPS || rect.z + rect.d > b.z1 + EPS) {
+     return reject(
+       state,
+@@ -509,6 +517,10 @@ export function executeAction(state: RunState, action: Action): Outcome {
+         if (seen.has(key)) return reject(state, `Room name "${r.name}" is used twice. Names must be unique.`)
+         seen.add(key)
+       }
++      const tiny = action.args.rooms.filter((r) => r.area < MIN_ROOM_AREA || r.area > MAX_ROOM_AREA)
++      if (tiny.length > 0) {
++        return reject(state, `Every room must be ${MIN_ROOM_AREA}..${MAX_ROOM_AREA} m2 (hard rule). Fix: ${tiny.map((r) => `${r.name} ${r.area}`).join(', ')}.`)
++      }
+       const total = action.args.rooms.reduce((s, r) => s + r.area, 0)
+       const lotArea = state.lot.width * state.lot.depth
+       const stairs = action.args.rooms.filter((r) => r.type === 'stair')
+@@ -605,6 +617,12 @@ export function executeAction(state: RunState, action: Action): Outcome {
+       const left = unplaced(state)
+       if (left.length > 0) return reject(state, `Cannot finish: not placed yet: ${left.join(', ')}`)
+       if (state.dirty || !state.lastCheck) return reject(state, 'Cannot finish: run check_plan after your last change first.')
++      // Hard rules first: the same validator that judges the final plan. A bad plan never finishes.
++      const hard = validatePlan(toPlan(state))
++      if (!hard.ok) {
++        const list = hard.problems.slice(0, 6).map((q) => `${q.room ?? 'plan'}: ${q.message}`).join('; ')
++        return reject(state, `Cannot finish: the plan breaks hard rules: ${list}. Fix them with resize_room, move_room or remove_room (a room under ${MIN_ROOM_AREA} m2 must be made bigger), then check_plan again.`)
++      }
+       if (state.lastCheck.score < 80 && state.repairRounds < 2) {
+         return reject(state, `Score is ${state.lastCheck.score}. Repair the listed problems (you have ${2 - state.repairRounds} repair round(s) left), then check_plan again.`)
+       }
+diff --git a/apps/editor/lib/design.test.ts b/apps/editor/lib/design.test.ts
+index 74bb955..f2761f4 100644
+--- a/apps/editor/lib/design.test.ts
++++ b/apps/editor/lib/design.test.ts
+@@ -462,15 +462,15 @@ describe('resume, repeated rejections, no-reply (7B4e)', () => {
+ 
+   test('a rejected overlap names the nearest free spot, and that spot works', () => {
+     let s = placeHall(upToPlacement())
+-    const bad = act(s, { action: 'place_room', args: { name: 'Bath 1', w: 1.5, d: 2, x: 4.5, z: 5.5 } })
++    const bad = act(s, { action: 'place_room', args: { name: 'Bath 1', w: 2, d: 2, x: 4.5, z: 5.5 } })
+     expect(bad.ok).toBe(false)
+-    const m = bad.result.match(/Nearest free spot for 1\.5 x 2: x=([\d.]+) z=([\d.]+)/)
++    const m = bad.result.match(/Nearest free spot for 2 x 2: x=([\d.]+) z=([\d.]+)/)
+     if (!m) throw new Error(bad.result)
+-    const ok = act(s, { action: 'place_room', args: { name: 'Bath 1', w: 1.5, d: 2, x: Number(m[1]), z: Number(m[2]) } })
++    const ok = act(s, { action: 'place_room', args: { name: 'Bath 1', w: 2, d: 2, x: Number(m[1]), z: Number(m[2]) } })
+     expect(ok.ok).toBe(true)
+-    expect(suggestSpot(s, { name: 'Bath 1', kind: 'bath', target: 6 }, { w: 1.5, d: 2 }, { x: 4.5, z: 5.5 })).toEqual({ x: Number(m[1]), z: Number(m[2]) })
++    expect(suggestSpot(s, { name: 'Bath 1', kind: 'bath', target: 6 }, { w: 2, d: 2 }, { x: 4.5, z: 5.5 })).toEqual({ x: Number(m[1]), z: Number(m[2]) })
+     // outside the box also gets a spot
+-    const out = act(s, { action: 'place_room', args: { name: 'Bath 1', w: 1.5, d: 2, x: 40, z: 5.5 } })
++    const out = act(s, { action: 'place_room', args: { name: 'Bath 1', w: 2, d: 2, x: 40, z: 5.5 } })
+     expect(out.result.includes('Nearest free spot')).toBe(true)
+   })
+ 
+@@ -479,7 +479,7 @@ describe('resume, repeated rejections, no-reply (7B4e)', () => {
+     const calls: { rotate: number | undefined; text: string }[] = []
+     const llm: StepLlm = async (m, _a, o) => {
+       calls.push({ rotate: o?.rotate, text: m.map((x) => x.content).join('\n') })
+-      return { ok: true, reply: '{"why":"again","action":"place_room","args":{"name":"Bath 1","w":1.5,"d":2,"x":4.5,"z":5.5}}', model: 'm' }
++      return { ok: true, reply: '{"why":"again","action":"place_room","args":{"name":"Bath 1","w":2,"d":2,"x":4.5,"z":5.5}}', model: 'm' }
+     }
+     for (let k = 0; k < 3; k++) s = (await runStep(s, llm)).state
+     expect(repeatedRejects(s)).toBe(3)
+@@ -567,4 +567,30 @@ describe('resume, repeated rejections, no-reply (7B4e)', () => {
+     expect(names.includes('spatial_planning') && names.includes('saudi_building_code')).toBe(true)
+     expect(loadKnowledge('../etc/passwd').text).toBe('')
+   })
++
++  test('hard rules: a room under 4 m2 is refused at placement, in the program, and finish refuses a bad plan', () => {
++    const small = act(upToPlacement(), { action: 'place_room', args: { name: 'Bath 1', x: 0, z: 0, w: 1.5, d: 2 } })
++    expect(small.ok).toBe(false)
++    expect(small.result.includes('4')).toBe(true)
++    const prog = act(act(fresh(), { action: 'set_brief', args: { bedrooms: 2, bathrooms: 1 } }).state, { action: 'set_program', args: { rooms: [{ name: 'A', type: 'bed', area: 12 }, { name: 'B', type: 'bath', area: 3 }, { name: 'C', type: 'hall', area: 10 }] } })
++    expect(prog.ok).toBe(false)
++    expect(prog.result.includes('B 3')).toBe(true)
++    // finish: a 3 m2 bath forced into a fully placed, checked plan must be refused with the list
++    let s = upToPlacement()
++    const steps: Action[] = [
++      { action: 'place_room', args: { name: 'Hall', w: 12, d: 1.5, x: 0, z: 5 } },
++      { action: 'place_room', args: { name: 'Majlis', w: 6, d: 4, rel: { to: 'Hall', side: 'north', align: 'start' } } },
++      { action: 'place_room', args: { name: 'Entrance', w: 2, d: 4, rel: { to: 'Majlis', side: 'east', align: 'start' } } },
++      { action: 'place_room', args: { name: 'Kitchen', w: 4, d: 3, rel: { to: 'Entrance', side: 'east', align: 'start' } } },
++      { action: 'place_room', args: { name: 'Bed 1', w: 4, d: 4, rel: { to: 'Hall', side: 'south', align: 'start' } } },
++      { action: 'place_room', args: { name: 'Bath 1', w: 2, d: 3, rel: { to: 'Bed 1', side: 'east', align: 'start' } } },
++    ]
++    for (const a of steps) s = act(s, a).state
++    s = act(s, { action: 'check_plan' }).state
++    s = { ...s, placed: { ...s.placed, 'Bath 1': { ...s.placed['Bath 1']!, w: 1.5, d: 2 } } }
++    const fin = act(s, { action: 'finish' })
++    expect(fin.ok).toBe(false)
++    expect(fin.result.includes('hard rules')).toBe(true)
++    expect(fin.ok).toBe(false)
++  })
+ })
+diff --git a/apps/editor/skills/house-design/SKILL.md b/apps/editor/skills/house-design/SKILL.md
+index 8ee1410..81a1cb6 100644
+--- a/apps/editor/skills/house-design/SKILL.md
++++ b/apps/editor/skills/house-design/SKILL.md
+@@ -64,6 +64,8 @@ Method (a hall in the middle, public rooms on one long side, private rooms on th
+ 
+ ## Stage review
+ 
++Hard rules (finish is refused while any is broken): every room between 4 and 400 m2, no overlaps, unique names. A bathroom or store under 4 m2 must be enlarged (for example 2 x 2 m), not left. A good score does not override a hard rule.
++
+ If you are stuck (the same problem rejected again and again, or no way to fit a room), call ask_user with one short question: which room to shrink or drop, or whether a bigger lot or a second floor is possible.
+ 
+ Goal: check the plan and repair it, at most 2 repair rounds.

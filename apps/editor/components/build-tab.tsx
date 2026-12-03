@@ -4,6 +4,7 @@ import {
   type AnyNodeId,
   isFenceFeatureNode,
   RoofType as RoofTypeSchema,
+  useLocale,
   usePascalI18n,
   useRegistryVersion,
   useScene,
@@ -20,6 +21,8 @@ import {
   ToolOptionsPanel,
   triggerSFX,
   useEditor,
+  buildTileLabel,
+  keepBuildTile,
   useFloorplanMode,
   useTerraceDraft,
   useWallDrawVariant,
@@ -102,7 +105,9 @@ export function BuildTab() {
     () => true,
     () => false,
   )
-  const buildTypes = registryReady ? collectBuildTypes(floorplanMode) : BASE_BUILD_TYPES
+  const buildTypes = (registryReady ? collectBuildTypes(floorplanMode) : BASE_BUILD_TYPES).filter(keepBuildTile)
+  const arabic = useLocale().startsWith('ar')
+  const tileName = (type: BuildType) => buildTileLabel(type, i18n._(type.label), arabic)
 
   const ductContext =
     mode === 'build' && (activeTool === 'duct-segment' || activeTool === 'duct-fitting')
@@ -195,13 +200,13 @@ export function BuildTab() {
       data-build-tool={type.id}
       iconSrc={type.iconSrc}
       key={type.id}
-      label={i18n._(type.label)}
+      label={tileName(type)}
       onClick={() => {
         triggerSFX('sfx:menu-click')
         handleTypeClick(type)
       }}
       onMouseEnter={() => triggerSFX('sfx:menu-hover')}
-      title={withToolShortcut(i18n._(type.label), type.id)}
+      title={withToolShortcut(tileName(type), type.id)}
     />
   )
   const typesIn = (section: NonNullable<BuildType['section']>) =>
@@ -234,7 +239,7 @@ export function BuildTab() {
               .filter((type) => {
                 // The English name matches too, so shared or remembered terms work in any UI language.
                 const query = buildSearch.toLocaleLowerCase()
-                return [i18n._(type.label), type.label.message ?? ''].some((name) =>
+                return [tileName(type), i18n._(type.label), type.label.message ?? ''].some((name) =>
                   name.toLocaleLowerCase().includes(query),
                 )
               })

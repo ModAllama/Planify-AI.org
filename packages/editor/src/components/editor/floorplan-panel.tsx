@@ -319,6 +319,7 @@ import { useFloorplanBackgroundPlacement } from './use-floorplan-background-plac
 import { useFloorplanHitTesting } from './use-floorplan-hit-testing'
 import { useFloorplanSceneData } from './use-floorplan-scene-data'
 import { sceneSpan } from './views/scene-region'
+import { SiteDimInput, type SiteDimTarget, useSiteDimMode } from './site-dim-input'
 
 const FALLBACK_VIEW_SIZE = 12
 const FLOORPLAN_PADDING = 2
@@ -336,8 +337,8 @@ const PANEL_DEFAULT_BOTTOM_OFFSET = 96
 const MIN_GRID_SCREEN_SPACING = 12
 const GRID_COORDINATE_PRECISION = 6
 const MAJOR_GRID_STEP = WALL_GRID_STEP * 2
-const FLOORPLAN_MINOR_GRID_STROKE_WIDTH = 0.14
-const FLOORPLAN_MAJOR_GRID_STROKE_WIDTH = 0.26
+const FLOORPLAN_MINOR_GRID_STROKE_WIDTH = 0.1
+const FLOORPLAN_MAJOR_GRID_STROKE_WIDTH = 0.2
 const FLOORPLAN_WALL_THICKNESS_SCALE = 1.18
 const FLOORPLAN_MIN_VISIBLE_WALL_THICKNESS = 0.13
 const FLOORPLAN_MAX_EXTRA_THICKNESS = 0.035
@@ -3806,7 +3807,9 @@ const FloorplanSiteEdgeLabelLayer = memo(function FloorplanSiteEdgeLabelLayer({
   unitsPerPixel: number
 }) {
   const metricNotation = useViewer((state) => state.metricNotation)
-  if (!(shouldShow && sitePolygon && sitePolygon.polygon.length >= 2)) {
+  const dimMode = useSiteDimMode()
+  const [dimEdit, setDimEdit] = useState<SiteDimTarget | null>(null)
+  if (!((shouldShow || dimMode) && sitePolygon && sitePolygon.polygon.length >= 2)) {
     return null
   }
 
@@ -3872,10 +3875,29 @@ const FloorplanSiteEdgeLabelLayer = memo(function FloorplanSiteEdgeLabelLayer({
   })
 
   return (
-    <g pointerEvents="none">
+    <g pointerEvents={dimMode ? 'auto' : 'none'}>
+      {dimEdit ? <SiteDimInput onClose={() => setDimEdit(null)} target={dimEdit} /> : null}
       {edges.map(({ edgeIndex, height, label, labelAngleDeg, labelX, labelY, width }) => (
         <g
           key={`site-edge-label-${edgeIndex}`}
+          onPointerDown={
+            dimMode
+              ? (event) => {
+                  event.stopPropagation()
+                  event.preventDefault()
+                  const box = event.currentTarget.getBoundingClientRect()
+                  const a = sitePolygon.polygon[edgeIndex]
+                  const b = sitePolygon.polygon[(edgeIndex + 1) % sitePolygon.polygon.length]
+                  setDimEdit({
+                    siteId: sitePolygon.site.id,
+                    edgeIndex,
+                    length: a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0,
+                    rect: { left: box.left, top: box.top, width: box.width, height: box.height },
+                  })
+                }
+              : undefined
+          }
+          style={dimMode ? { cursor: 'text' } : undefined}
           transform={`translate(${labelX} ${labelY}) rotate(${labelAngleDeg})`}
         >
           <rect
@@ -7019,11 +7041,11 @@ export function FloorplanPanel({
     () =>
       isDark
         ? {
-            surface: '#0a0e1b',
-            minorGrid: '#334155',
-            majorGrid: '#64748b',
-            minorGridOpacity: 0.62,
-            majorGridOpacity: 0.86,
+            surface: '#1a1b1f',
+            minorGrid: '#25272d',
+            majorGrid: '#363942',
+            minorGridOpacity: 0.7,
+            majorGridOpacity: 0.9,
             slabFill: 'rgba(51, 65, 85, 0.48)',
             slabStroke: 'rgba(203, 213, 225, 0.82)',
             selectedSlabFill: 'rgba(59, 130, 246, 0.14)',
@@ -7036,20 +7058,20 @@ export function FloorplanPanel({
             wallStroke: '#f8fafc',
             wallInnerStroke: 'rgba(148, 163, 184, 0.82)',
             wallShadow: 'rgba(0, 0, 0, 0.42)',
-            wallHoverStroke: '#7dd3fc',
+            wallHoverStroke: '#29a9e1',
             deleteFill: '#f87171',
             deleteStroke: '#ef4444',
             deleteWallFill: '#ef4444',
             deleteWallHoverStroke: '#fca5a5',
             selectedFill: '#eff6ff',
-            selectedStroke: '#60a5fa',
+            selectedStroke: '#29a9e1',
             draftFill: planDraftColors(true).fill,
             draftStroke: planDraftColors(true).stroke,
             measurementStroke: '#e2e8f0',
             cursor: planDraftColors(true).cursor,
             editCursor: '#8381ed',
             anchor: '#818cf8',
-            openingFill: '#0a0e1b',
+            openingFill: '#0d1028',
             openingStroke: '#f8fafc',
             roofFill: 'rgba(56, 189, 248, 0.16)',
             roofActiveFill: 'rgba(56, 189, 248, 0.24)',
@@ -7075,10 +7097,10 @@ export function FloorplanPanel({
             curveHandleHoverStroke: '#14b8a6',
           }
         : {
-            surface: '#ffffff',
-            minorGrid: '#94a3b8',
-            majorGrid: '#475569',
-            minorGridOpacity: 0.7,
+            surface: '#eef1f6',
+            minorGrid: '#c5d5e8',
+            majorGrid: '#8fb1d1',
+            minorGridOpacity: 0.8,
             majorGridOpacity: 0.9,
             slabFill: '#f6f6f6',
             slabStroke: '#9e9e9e',

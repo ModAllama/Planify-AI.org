@@ -330,7 +330,7 @@ function ThicknessField({
         id: 'editor.buildPanel.wallTypeEditorDialog.thickness',
         message: 'Thickness',
       })}
-      className={cn(FIELD_CLASS, 'text-right tabular-nums')}
+      className={cn(FIELD_CLASS, 'text-end tabular-nums')}
       onBlur={() => {
         if (draft != null) {
           const parsed = parseLayerThickness(draft, unit)
@@ -498,7 +498,7 @@ export function WallTypeEditorDialog({
                 message: 'Material',
               })}
             </span>
-            <span className="text-right">
+            <span className="text-end">
               {i18n._({
                 id: 'editor.buildPanel.wallTypeEditorDialog.thickness',
                 message: 'Thickness',
@@ -591,7 +591,7 @@ export function WallTypeEditorDialog({
                 </select>
               )}
               {layer.role === 'core' ? (
-                <span className="px-2 text-right text-xs tabular-nums">
+                <span className="px-2 text-end text-xs tabular-nums">
                   {formatLayerThickness(layer.thickness, unit)}
                 </span>
               ) : (

@@ -31,6 +31,9 @@ type StoredSettings = Pick<
   'masterVolume' | 'sfxVolume' | 'radioVolume' | 'isRadioPlaying' | 'autoplay'
 >
 
+// Sounds start muted until someone turns them on (Planify default). Set to false to restore.
+const DEFAULT_MUTED = true
+
 type BrowserStorage = 'localStorage' | 'sessionStorage'
 
 // Storage can be missing (a test, a server render) or refuse access (site data blocked): the page
@@ -53,7 +56,8 @@ function writeStored(storage: BrowserStorage, key: string, value: string) {
 function tabMuted(): boolean {
   const own = readStored('sessionStorage', AUDIO_MUTED_STORAGE_KEY)
   if (own !== null) return own === 'true'
-  const muted = readStored('localStorage', AUDIO_MUTED_STORAGE_KEY) === 'true'
+  const stored = readStored('localStorage', AUDIO_MUTED_STORAGE_KEY)
+  const muted = stored === null ? DEFAULT_MUTED : stored === 'true'
   writeStored('sessionStorage', AUDIO_MUTED_STORAGE_KEY, String(muted))
   return muted
 }
@@ -95,7 +99,7 @@ const audioStore = create<AudioState>()(
       sfxVolume: 50,
       radioVolume: 25,
       isRadioPlaying: false,
-      muted: false,
+      muted: DEFAULT_MUTED,
       autoplay: true,
       setMasterVolume: (v) => set({ masterVolume: v }),
       setSfxVolume: (v) => set({ sfxVolume: v }),

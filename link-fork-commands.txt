@@ -1,0 +1,39 @@
+# Run from E:\2026\pascalorg-editor\editor, line by line, no numbering.
+# Lines starting with # are comments. Do not paste them if you prefer.
+
+# --- 0. Credential check: the push must use abdallahsh, NOT ModAllama ---
+cmdkey /list | findstr -i git
+# If a github.com entry belongs to ModAllama, delete it (replace the name with the exact target shown above):
+# cmdkey /delete:git:https://github.com
+# At push time sign in as abdallahsh when the browser or Git Credential Manager asks.
+
+# --- 1. Remotes: pascalorg becomes "upstream" (push disabled), your fork becomes "origin" ---
+git remote -v
+git remote rename origin upstream
+git remote set-url --push upstream DISABLED
+git remote add origin https://github.com/abdallahsh/editor.git
+git fetch origin
+
+# --- 2. New branch with only the files we choose ---
+git checkout -b pascal-agent
+git add -u
+git restore --staged bun.lock
+git add apps/editor/app/api/agent apps/editor/components/assistant-panel.tsx apps/editor/components/language-switcher.tsx
+git add apps/editor/lib/agent-*.ts apps/editor/lib/llm.ts apps/editor/lib/llm.test.ts
+git add packages/editor/src/i18n/locales/ar
+git status --short
+
+# --- 3. SAFETY CHECKS: both commands below MUST PRINT NOTHING ---
+# Check A (file list: no .env, no .db, no planify files):
+git diff --cached --name-only | Select-String -Pattern "\.env$|\.db$|planify"
+# Check B (content: no filled API key):
+git diff --cached | Select-String -Pattern "sk-or-|sk-[A-Za-z0-9]{20}|OPENROUTER|LLM_API_KEY=."
+# If either prints anything: STOP, do not commit, send the output.
+# (.env.example with an empty LLM_API_KEY= is fine; it should not match.)
+
+# --- 4. Commit and push ---
+git commit -m "Arabic/RTL, language switcher, lite 3D, assistant (7A-7B3a)"
+git push -u origin pascal-agent
+
+# Do NOT use "git add -A" or "git add ." in this repo.
+# If a path says "pathspec did not match", send that line; do not force it.

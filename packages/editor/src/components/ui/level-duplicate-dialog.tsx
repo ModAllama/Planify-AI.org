@@ -86,7 +86,7 @@ export function LevelDuplicateDialog({
           {DUPLICATE_PRESETS.map((option) => (
             <button
               className={cn(
-                'cursor-pointer rounded-xl border px-3 py-3 text-left transition-colors',
+                'cursor-pointer rounded-xl border px-3 py-3 text-start transition-colors',
                 preset === option.id
                   ? 'border-primary bg-primary/10 text-foreground'
                   : 'border-border bg-background hover:bg-accent/40',

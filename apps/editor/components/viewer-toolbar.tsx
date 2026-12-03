@@ -44,6 +44,7 @@ import {
   Layers3,
   Link2,
   Magnet,
+  Moon,
   Palette,
   Ruler,
   RulerDimensionLine,
@@ -59,7 +60,9 @@ import { type ReactNode, useCallback } from 'react'
 import { flushSync } from 'react-dom'
 import { displayMenuLayout } from '@/lib/display-menu'
 import { cn } from '@/lib/utils'
+import { toggleEditorTheme, uiFlag, useEditorTheme } from '@pascal-app/editor'
 import { Tooltip, TooltipContent, TooltipTrigger } from './toolbar-tooltip'
+import { UploadsButton } from './uploads-button'
 
 const TOOLBAR_CONTAINER =
   'inline-flex h-8 items-stretch overflow-hidden rounded-xl border border-border bg-background/90 shadow-2xl backdrop-blur-md'
@@ -388,7 +391,7 @@ function DisplayGroup({
       <DropdownMenuLabel className="flex items-center gap-2 px-2 pt-2 pb-1 font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
         <span>{label}</span>
         {tag ? (
-          <span className="ml-auto rounded border border-border/60 px-1 font-medium text-[10px] normal-case tracking-normal">
+          <span className="ms-auto rounded border border-border/60 px-1 font-medium text-[10px] normal-case tracking-normal">
             {tag}
           </span>
         ) : null}
@@ -400,15 +403,16 @@ function DisplayGroup({
 
 function ShownIcon({ shown }: { shown: boolean }) {
   return shown ? (
-    <Eye className="ml-auto h-4 w-4 text-foreground" />
+    <Eye className="ms-auto h-4 w-4 text-foreground" />
   ) : (
-    <EyeOff className="ml-auto h-4 w-4 text-muted-foreground" />
+    <EyeOff className="ms-auto h-4 w-4 text-muted-foreground" />
   )
 }
 
 function DisplayMenu() {
   const i18n = usePascalI18n()
   const layout = displayMenuLayout(useEditor(visibleScene))
+  const theme = useEditorTheme()
   const levelId = useViewer((state) => state.selection.levelId)
   const { shown: showCeilings, setShown: setShowCeilings } = useCeilingsSetting(levelId)
   // The dashed walls of the levels below and above, on the plan.
@@ -614,7 +618,7 @@ function DisplayMenu() {
             <DropdownMenuSubTrigger>
               <Ruler className="h-4 w-4" />
               <span>{i18n._({ id: 'app.viewerToolbar.units', message: 'Units' })}</span>
-              <span className="ml-auto text-muted-foreground text-xs">
+              <span className="ms-auto text-muted-foreground text-xs">
                 {unit === 'imperial'
                   ? i18n._({ id: 'app.viewerToolbar.feetInches', message: 'Feet & inches' })
                   : metricNotation === 'millimeters'
@@ -629,7 +633,7 @@ function DisplayMenu() {
                 </span>
                 <span>{i18n._({ id: 'app.viewerToolbar.meters', message: 'Meters' })}</span>
                 {unit === 'metric' && metricNotation === 'meters' ? (
-                  <Check className="ml-auto h-4 w-4 text-foreground" />
+                  <Check className="ms-auto h-4 w-4 text-foreground" />
                 ) : null}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setMetricNotation('millimeters')}>
@@ -640,7 +644,7 @@ function DisplayMenu() {
                   {i18n._({ id: 'app.viewerToolbar.millimeters', message: 'Millimeters' })}
                 </span>
                 {unit === 'metric' && metricNotation === 'millimeters' ? (
-                  <Check className="ml-auto h-4 w-4 text-foreground" />
+                  <Check className="ms-auto h-4 w-4 text-foreground" />
                 ) : null}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setUnit('imperial')}>
@@ -650,7 +654,7 @@ function DisplayMenu() {
                 <span>
                   {i18n._({ id: 'app.viewerToolbar.feetInches', message: 'Feet & inches' })}
                 </span>
-                {unit === 'imperial' ? <Check className="ml-auto h-4 w-4 text-foreground" /> : null}
+                {unit === 'imperial' ? <Check className="ms-auto h-4 w-4 text-foreground" /> : null}
               </DropdownMenuItem>
             </DropdownMenuSubContent>
           </DropdownMenuSub>
@@ -669,14 +673,16 @@ function DisplayMenu() {
                   <span>
                     {i18n._({ id: 'app.viewerToolbar.floorPlanMode', message: 'Floor plan mode' })}
                   </span>
-                  <span className="ml-auto text-muted-foreground text-xs">
+                  <span className="ms-auto text-muted-foreground text-xs">
                     {floorplanMode === 'default'
                       ? i18n._({ id: 'app.viewerToolbar.default', message: 'Default' })
                       : i18n._({ id: 'app.viewerToolbar.expert', message: 'Expert' })}
                   </span>
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent className={SUBMENU_CONTENT_CLASS}>
-                  {FLOORPLAN_MODE_OPTIONS.map((option) => (
+                  {FLOORPLAN_MODE_OPTIONS.filter(
+                    (option) => option.id !== 'expert' || uiFlag('expertFloorplanMode'),
+                  ).map((option) => (
                     <DropdownMenuItem key={option.id} onSelect={() => setFloorplanMode(option.id)}>
                       <div className="flex flex-col">
                         <span className="text-foreground">{i18n._(option.name)}</span>
@@ -685,7 +691,7 @@ function DisplayMenu() {
                         </span>
                       </div>
                       {floorplanMode === option.id ? (
-                        <Check className="ml-auto h-4 w-4 text-foreground" />
+                        <Check className="ms-auto h-4 w-4 text-foreground" />
                       ) : null}
                     </DropdownMenuItem>
                   ))}
@@ -752,8 +758,15 @@ function DisplayMenu() {
               <DropdownMenuItem onSelect={(e) => keepOpen(e, () => setShadows(!shadows))}>
                 <Contrast className="h-4 w-4" />
                 <span>{i18n._({ id: 'app.viewerToolbar.shadows', message: 'Shadows' })}</span>
-                <span className="ml-auto text-muted-foreground text-xs">
+                <span className="ms-auto text-muted-foreground text-xs">
                   {shadows ? onLabel : offLabel}
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={(e) => keepOpen(e, () => toggleEditorTheme())}>
+                <Moon className="h-4 w-4" />
+                <span>{i18n._({ id: 'app.viewerToolbar.darkMode', message: 'Dark mode' })}</span>
+                <span className="ms-auto text-muted-foreground text-xs">
+                  {theme === 'dark' ? onLabel : offLabel}
                 </span>
               </DropdownMenuItem>
               <DropdownMenuItem
@@ -771,7 +784,7 @@ function DisplayMenu() {
                   width={16}
                 />
                 <span>{i18n._({ id: 'app.viewerToolbar.camera', message: 'Camera' })}</span>
-                <span className="ml-auto text-muted-foreground text-xs">
+                <span className="ms-auto text-muted-foreground text-xs">
                   {cameraMode === 'perspective'
                     ? i18n._({ id: 'app.viewerToolbar.perspective', message: 'Perspective' })
                     : i18n._({ id: 'app.viewerToolbar.orthographic', message: 'Orthographic' })}
@@ -780,7 +793,7 @@ function DisplayMenu() {
               <DropdownMenuItem onSelect={(e) => keepOpen(e, () => setTextures(!textures))}>
                 {textures ? <Palette className="h-4 w-4" /> : <Square className="h-4 w-4" />}
                 <span>{i18n._({ id: 'app.viewerToolbar.colors', message: 'Colors' })}</span>
-                <span className="ml-auto text-muted-foreground text-xs">
+                <span className="ms-auto text-muted-foreground text-xs">
                   {textures
                     ? i18n._({ id: 'app.viewerToolbar.colored', message: 'Colored' })
                     : i18n._({ id: 'app.viewerToolbar.monochrome', message: 'Monochrome' })}
@@ -796,7 +809,7 @@ function DisplayMenu() {
                       <span>
                         {i18n._({ id: 'app.viewerToolbar.sceneTheme', message: 'Scene theme' })}
                       </span>
-                      <span className="ml-auto truncate text-muted-foreground text-xs">
+                      <span className="ms-auto truncate text-muted-foreground text-xs">
                         {sceneThemeName(activeTheme.id, activeTheme.name, i18n)}
                       </span>
                     </DropdownMenuSubTrigger>
@@ -822,7 +835,7 @@ function DisplayMenu() {
                               {sceneThemeName(theme.id, theme.name, i18n)}
                             </span>
                             {sceneTheme === theme.id ? (
-                              <Check className="ml-auto h-4 w-4 text-foreground" />
+                              <Check className="ms-auto h-4 w-4 text-foreground" />
                             ) : null}
                           </DropdownMenuItem>
                         )
@@ -843,7 +856,7 @@ function DisplayMenu() {
             <span>
               {i18n._({ id: 'app.viewerToolbar.magneticSnap', message: 'Magnetic snap' })}
             </span>
-            <span className="ml-auto text-muted-foreground text-xs">
+            <span className="ms-auto text-muted-foreground text-xs">
               {magneticSnap ? onLabel : offLabel}
             </span>
           </DropdownMenuItem>
@@ -973,6 +986,7 @@ export function EditorViewerToolbarRight({
           ) : null))
         : null}
       <PreviewButton />
+      <UploadsButton />
     </div>
   )
 }

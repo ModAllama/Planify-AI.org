@@ -1,0 +1,245 @@
+diff --git a/apps/editor/components/assistant-panel.tsx b/apps/editor/components/assistant-panel.tsx
+--- a/apps/editor/components/assistant-panel.tsx
++++ b/apps/editor/components/assistant-panel.tsx
+@@ -9,2 +9,4 @@ import { type ApplyHandle, applyPlan, previewFit, siteBounds, undoPlan } from '@
+ import { looksLikeLayoutRequest } from '@/lib/design-brief'
++import { intakeEnabled } from '@/lib/design-intake'
++import { DesignIntakeCard } from './design-intake-card'
+ import { answerRun, type LogEntry, type RunState, resumeRun } from '@/lib/design-state'
+@@ -84,2 +86,6 @@ export function AssistantPanel() {
+   const [draft, setDraft] = useState('')
++  // Fixed questions before a design run (agent-dev-49): asked by code, no model request.
++  const [intake, setIntake] = useState<{ newConversation: boolean } | null>(null)
++  const intakeGo = useRef(false)
++  const intakeFacts = useRef('')
+   // Images the user attached to the next message: a small copy is sent to the model, nothing is stored on the server.
+@@ -360,3 +366,11 @@ export function AssistantPanel() {
+       const emptyPlan = !Object.values(useScene.getState().nodes as Record<string, { type: string }>).some((n) => n.type === 'zone')
+-      if ((emptyPlan && mentions.length === 0 && attached.length === 0 && looksLikeLayoutRequest(text)) || answering) {
++      const isLayout = emptyPlan && mentions.length === 0 && attached.length === 0 && looksLikeLayoutRequest(text)
++      if (isLayout && !answering && intakeEnabled() && !intakeGo.current) {
++        setIntake({ newConversation })
++        return
++      }
++      const facts = intakeFacts.current
++      intakeGo.current = false
++      intakeFacts.current = ''
++      if (isLayout || answering) {
+         // The user is answering the agent's questions: resume the saved run (same state and steps, the
+@@ -367,3 +381,3 @@ export function AssistantPanel() {
+           ? await runDesign(savedRun?.message ?? text, text, false, answerState)
+-          : await runDesign(answering && firstAsk ? `${firstAsk}\n${text}` : text, text, newConversation)
++          : await runDesign(`${answering && firstAsk ? `${firstAsk}\n${text}` : text}${facts ? `\n${facts}` : ''}`, text, newConversation)
+         if (outcome === 'saved') {
+@@ -657,2 +671,21 @@ export function AssistantPanel() {
+         ) : null}
++        {intake && !busy ? (
++          <DesignIntakeCard
++            ar={ar}
++            onSkip={() => {
++              intakeGo.current = true
++              intakeFacts.current = ''
++              const nc = intake.newConversation
++              setIntake(null)
++              void send(nc)
++            }}
++            onStart={(facts) => {
++              intakeGo.current = true
++              intakeFacts.current = facts
++              const nc = intake.newConversation
++              setIntake(null)
++              void send(nc)
++            }}
++          />
++        ) : null}
+         <div ref={endRef} />
+diff --git a/apps/editor/components/design-intake-card.tsx b/apps/editor/components/design-intake-card.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/components/design-intake-card.tsx
+@@ -0,0 +1,46 @@
++'use client'
++
++import { useState } from 'react'
++import { composeFacts, type IntakeAnswers, INTAKE_QUESTIONS, loadIntake, saveIntake } from '@/lib/design-intake'
++
++/** Fixed questions before a design run. Asked by code: no model request, answers saved as defaults for next time. */
++export function DesignIntakeCard({ ar, onStart, onSkip }: { ar: boolean; onStart: (facts: string) => void; onSkip: () => void }) {
++  const [answers, setAnswers] = useState<IntakeAnswers>(() => loadIntake())
++  return (
++    <div className="rounded-xl border border-border bg-card p-2.5 text-xs" dir={ar ? 'rtl' : 'ltr'} lang={ar ? 'ar' : 'en'}>
++      <div className="mb-2 font-medium">{ar ? '\u0642\u0628\u0644 \u0623\u0646 \u0623\u0628\u062f\u0623 \u0627\u0644\u062a\u0635\u0645\u064a\u0645\u060c \u0623\u0643\u062f \u0627\u0644\u062a\u0641\u0627\u0635\u064a\u0644' : 'Before I design, confirm the details'}</div>
++      <div className="space-y-1.5">
++        {INTAKE_QUESTIONS.map((q) => (
++          <div className="flex flex-wrap items-center gap-1.5" key={q.id}>
++            <span className="min-w-24 text-muted-foreground">{ar ? q.ar : q.en}</span>
++            {q.options.map((o) => (
++              <button
++                className={`rounded-lg border px-2 py-0.5 ${answers[q.id] === o.v ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:bg-accent'}`}
++                key={o.v}
++                onClick={() => setAnswers((cur) => ({ ...cur, [q.id]: o.v }))}
++                type="button"
++              >
++                {ar ? o.ar : o.en}
++              </button>
++            ))}
++          </div>
++        ))}
++      </div>
++      <div className="mt-2.5 flex gap-2">
++        <button
++          className="rounded-lg bg-primary px-2.5 py-1 text-primary-foreground"
++          onClick={() => {
++            saveIntake(answers)
++            onStart(composeFacts(answers))
++          }}
++          type="button"
++        >
++          {ar ? '\u0627\u0628\u062f\u0623 \u0627\u0644\u062a\u0635\u0645\u064a\u0645' : 'Start design'}
++        </button>
++        <button className="rounded-lg border border-border px-2.5 py-1 hover:bg-accent" onClick={onSkip} type="button">
++          {ar ? '\u062a\u062e\u0637\u064a' : 'Skip'}
++        </button>
++      </div>
++    </div>
++  )
++}
+diff --git a/apps/editor/lib/design-intake.ts b/apps/editor/lib/design-intake.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-intake.ts
+@@ -0,0 +1,69 @@
++// Agent development 49: the fixed questions are asked by code, not by the model. The answers become
++// one sentence of facts that the design run reads with its own fact reader (no extra model request).
++// Turn it off with NEXT_PUBLIC_PLANIFY_INTAKE=0 in .env.local.
++
++export type IntakeOption = { v: string; ar: string; en: string }
++export type IntakeQuestion = { id: string; ar: string; en: string; options: IntakeOption[]; def: string }
++export type IntakeAnswers = Record<string, string>
++
++const yes = { v: 'yes', ar: '\u0646\u0639\u0645', en: 'Yes' }
++const no = { v: 'no', ar: '\u0644\u0627', en: 'No' }
++const nums = (list: number[]): IntakeOption[] => list.map((n) => ({ v: String(n), ar: String(n), en: String(n) }))
++
++export const INTAKE_QUESTIONS: IntakeQuestion[] = [
++  {
++    id: 'type',
++    ar: '\u0646\u0648\u0639 \u0627\u0644\u0645\u0628\u0646\u0649',
++    en: 'Building type',
++    def: 'villa',
++    options: [
++      { v: 'villa', ar: '\u0641\u064a\u0644\u0627', en: 'Villa' },
++      { v: 'apartment', ar: '\u0634\u0642\u0629', en: 'Apartment' },
++    ],
++  },
++  { id: 'code', ar: '\u062a\u0637\u0628\u064a\u0642 \u0627\u0644\u0643\u0648\u062f \u0627\u0644\u0633\u0639\u0648\u062f\u064a', en: 'Apply the Saudi building code', def: 'yes', options: [yes, no] },
++  { id: 'floors', ar: '\u0639\u062f\u062f \u0627\u0644\u0623\u062f\u0648\u0627\u0631', en: 'Floors', def: '1', options: nums([1, 2]) },
++  { id: 'bedrooms', ar: '\u063a\u0631\u0641 \u0627\u0644\u0646\u0648\u0645', en: 'Bedrooms', def: '3', options: nums([2, 3, 4, 5]) },
++  { id: 'bathrooms', ar: '\u0627\u0644\u062d\u0645\u0627\u0645\u0627\u062a', en: 'Bathrooms', def: '3', options: nums([2, 3, 4, 5]) },
++  { id: 'majlis', ar: '\u0645\u062c\u0644\u0633', en: 'Majlis', def: 'yes', options: [yes, no] },
++  { id: 'maid', ar: '\u063a\u0631\u0641\u0629 \u062e\u0627\u062f\u0645\u0629', en: 'Maid room', def: 'no', options: [yes, no] },
++  { id: 'driver', ar: '\u063a\u0631\u0641\u0629 \u0633\u0627\u0626\u0642', en: 'Driver room', def: 'no', options: [yes, no] },
++]
++
++export const intakeEnabled = (): boolean => process.env.NEXT_PUBLIC_PLANIFY_INTAKE !== '0'
++
++export const intakeDefaults = (): IntakeAnswers => Object.fromEntries(INTAKE_QUESTIONS.map((q) => [q.id, q.def]))
++
++/** The answers as one plain English sentence. The design agent's fact reader and the model both understand it. */
++export function composeFacts(a: IntakeAnswers): string {
++  const get = (id: string) => a[id] ?? INTAKE_QUESTIONS.find((q) => q.id === id)?.def ?? ''
++  const feature = (id: string, label: string) => (get(id) === 'yes' ? `With ${label}.` : `No ${label}.`)
++  return [
++    `${get('type') === 'apartment' ? 'Apartment' : 'Villa'}.`,
++    get('code') === 'yes' ? 'Apply the Saudi building code.' : 'Do not apply the Saudi building code.',
++    `${get('bedrooms')} bedrooms, ${get('bathrooms')} bathrooms, ${get('floors')} ${get('floors') === '1' ? 'floor' : 'floors'}.`,
++    feature('majlis', 'majlis'),
++    feature('maid', 'maid room'),
++    feature('driver', 'driver room'),
++  ].join(' ')
++}
++
++const KEY = 'planify.intake.v1'
++export function loadIntake(): IntakeAnswers {
++  try {
++    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(KEY) : null
++    const saved = raw ? (JSON.parse(raw) as IntakeAnswers) : {}
++    const out = intakeDefaults()
++    for (const q of INTAKE_QUESTIONS) if (typeof saved[q.id] === 'string' && q.options.some((o) => o.v === saved[q.id])) out[q.id] = saved[q.id] as string
++    return out
++  } catch {
++    return intakeDefaults()
++  }
++}
++export function saveIntake(a: IntakeAnswers): void {
++  try {
++    localStorage.setItem(KEY, JSON.stringify(a))
++  } catch {
++    // Storage can be blocked. The defaults are used next time.
++  }
++}
+diff --git a/apps/editor/lib/design-solver.ts b/apps/editor/lib/design-solver.ts
+--- a/apps/editor/lib/design-solver.ts
++++ b/apps/editor/lib/design-solver.ts
+@@ -18,2 +18,4 @@ const MAX_SIDE = 16
+ const MIN_ROW_W = 1.9
++const MIN_BATH_W = 1.5
++const minWidth = (r: ProgramRoom, depth: number) => Math.max(r.kind === 'bath' ? MIN_BATH_W : MIN_ROW_W, (MIN_ROOM_AREA + 0.2) / depth)
+ 
+@@ -24,12 +26,13 @@ const PUBLIC_ORDER: Kind[] = ['entrance', 'majlis', 'living', 'dining', 'kitchen
+ function fillRow(rooms: ProgramRoom[], x0: number, width: number, z: number, depth: number, out: Record<string, Placed>) {
+-  const minW = Math.max(MIN_SIDE, (MIN_ROOM_AREA + 0.2) / depth)
+-  const total = rooms.reduce((s, r) => s + r.target, 0)
+-  let w = rooms.map((r) => Math.max(minW, (width * r.target) / total))
+-  // Re-balance after the minimum was applied.
+-  for (let i = 0; i < 4; i++) {
+-    const sum = w.reduce((a, b) => a + b, 0)
+-    const free = w.map((v, k) => (v > minW + 0.001 ? k : -1)).filter((k) => k >= 0)
+-    if (Math.abs(sum - width) < 0.001 || free.length === 0) break
+-    const extra = (sum - width) / free.length
+-    w = w.map((v, k) => (free.includes(k) ? Math.max(minW, v - extra) : v))
++  const mins = rooms.map((r) => minWidth(r, depth))
++  // Water-filling: widths follow the targets; a room below its minimum is fixed there and the rest share what is left.
++  const fixed = new Set<number>()
++  let w = [...mins]
++  for (let iter = 0; iter <= rooms.length; iter++) {
++    const left = width - [...fixed].reduce((s, k) => s + (mins[k] as number), 0)
++    const freeTotal = rooms.reduce((s, r, k) => (fixed.has(k) ? s : s + r.target), 0)
++    w = rooms.map((r, k) => (fixed.has(k) ? (mins[k] as number) : (left * r.target) / freeTotal))
++    const low = w.map((v, k) => (!fixed.has(k) && v < (mins[k] as number) ? k : -1)).filter((k) => k >= 0)
++    if (low.length === 0) break
++    low.forEach((k) => fixed.add(k))
+   }
+@@ -38,3 +41,3 @@ function fillRow(rooms: ProgramRoom[], x0: number, width: number, z: number, dep
+     const last = k === rooms.length - 1
+-    const wk = last ? r2(x0 + width - x) : r2(snap(w[k] as number))
++    const wk = last ? r2(x0 + width - x) : r2(Math.floor((w[k] as number) / GRID) * GRID)
+     out[room.name] = { x: r2(x), z: r2(z), w: wk, d: r2(depth) }
+@@ -44,9 +47,17 @@ function fillRow(rooms: ProgramRoom[], x0: number, width: number, z: number, dep
+ 
+-/** Splits rooms into rows so that every room in a row can be at least its minimum width. */
++/** Splits rooms into the fewest rows where every room still gets its minimum width at the row depth. */
+ function rowsFor(rooms: ProgramRoom[], width: number, depth: number): ProgramRoom[][] {
+-  const minW = Math.max(MIN_ROW_W, (MIN_ROOM_AREA + 0.2) / depth)
+-  const perRow = Math.max(1, Math.floor(width / minW))
++  let count = rooms.length
++  for (let r = 1; r <= rooms.length; r++) {
++    const rd = depth / r
++    const size = Math.ceil(rooms.length / r)
++    const chunks: ProgramRoom[][] = []
++    for (let i = 0; i < rooms.length; i += size) chunks.push(rooms.slice(i, i + size))
++    if (rd >= MIN_SIDE && chunks.every((c) => c.reduce((s, room) => s + minWidth(room, rd), 0) <= width)) {
++      count = r
++      break
++    }
++  }
++  const size = Math.ceil(rooms.length / count)
+   const rows: ProgramRoom[][] = []
+-  const rowCount = Math.ceil(rooms.length / perRow)
+-  const size = Math.ceil(rooms.length / rowCount)
+   for (let i = 0; i < rooms.length; i += size) rows.push(rooms.slice(i, i + size))
+@@ -153,2 +164,4 @@ export function defaultProgram(opts: { message: string; answers: string[]; box:
+   for (let i = 1; i <= baths; i++) list.push({ name: n(`Bath ${i}`, `\u062d\u0645\u0627\u0645 ${i}`), kind: 'bath', target: i === 1 ? 6 : 5 })
++  if (feats.wanted.includes('maid room')) list.push({ name: n('Maid room', '\u063a\u0631\u0641\u0629 \u062e\u0627\u062f\u0645\u0629'), kind: 'other', target: 10 })
++  if (feats.wanted.includes('driver room')) list.push({ name: n('Driver room', '\u063a\u0631\u0641\u0629 \u0633\u0627\u0626\u0642'), kind: 'other', target: 9 })
+   // Scale to the box: about 80 percent of it is rooms.

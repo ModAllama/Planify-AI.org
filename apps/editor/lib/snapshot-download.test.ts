@@ -72,7 +72,7 @@ test('PNG captures download with the correct extension and portrait dimensions',
     blob,
     { ...camera, resolution: { w: 1080, h: 1920 } },
     (_, name) => {
-      expect(name).toMatch(/^Pascal-snapshot-.*\.png$/)
+      expect(name).toMatch(/^Planify-snapshot-.*\.png$/)
       return 'blob:portrait'
     },
   )

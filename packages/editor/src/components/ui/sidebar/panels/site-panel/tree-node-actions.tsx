@@ -85,7 +85,7 @@ export const TreeNodeActions = memo(function TreeNodeActions({ nodeId }: TreeNod
           <div className="flex flex-col gap-0.5">
             {hasCamera && (
               <button
-                className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-popover-foreground text-sm hover:bg-accent"
+                className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-start text-popover-foreground text-sm hover:bg-accent"
                 onClick={handleViewCamera}
               >
                 <Camera className="h-3.5 w-3.5" />
@@ -93,7 +93,7 @@ export const TreeNodeActions = memo(function TreeNodeActions({ nodeId }: TreeNod
               </button>
             )}
             <button
-              className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-popover-foreground text-sm hover:bg-accent"
+              className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-start text-popover-foreground text-sm hover:bg-accent"
               onClick={handleCaptureCamera}
             >
               <Camera className="h-3.5 w-3.5" />
@@ -101,7 +101,7 @@ export const TreeNodeActions = memo(function TreeNodeActions({ nodeId }: TreeNod
             </button>
             {hasCamera && (
               <button
-                className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-popover-foreground text-sm hover:bg-destructive hover:text-destructive-foreground"
+                className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-start text-popover-foreground text-sm hover:bg-destructive hover:text-destructive-foreground"
                 onClick={handleClearCamera}
               >
                 <Trash2 className="h-3.5 w-3.5" />

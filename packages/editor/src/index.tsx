@@ -457,6 +457,8 @@ export { ToolOptionsPanel } from './components/ui/controls/tool-options-panel'
 export { FloatingLevelSelector } from './components/ui/floating-level-selector'
 export { IconRefGlyph, IconRefImage } from './components/ui/icon-ref'
 export { CATALOG_ITEMS } from './components/ui/item-catalog/catalog-items'
+export { applySaudiCatalog, ITEM_NAMES_AR } from './lib/saudi-catalog'
+export { buildTileLabel, keepBuildTile } from './lib/ar-labels'
 // A base plate's panel (one connected footprint's floor and foundation); the
 // slab kind's panel hands base plates to it.
 export { FloorFoundationPanel } from './components/ui/panels/floor-foundation-panel'
@@ -1219,3 +1221,11 @@ export {
   type VisibleScene,
   visibleScene,
 } from './store/view-layout'
+export { type UiFlag, uiFlag } from './lib/ui-flags'
+export {
+  type EditorTheme,
+  getEditorTheme,
+  setEditorTheme,
+  toggleEditorTheme,
+  useEditorTheme,
+} from './lib/ui-theme'

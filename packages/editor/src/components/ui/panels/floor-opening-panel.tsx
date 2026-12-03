@@ -119,7 +119,7 @@ export function FloorOpeningPanel({ openingId }: { openingId: string }) {
         </p>
         {owned && (
           <button
-            className="text-left text-xs text-primary underline"
+            className="text-start text-xs text-primary underline"
             data-opening-owner={opening.ownerId}
             onClick={() => useViewer.getState().setSelection({ selectedIds: [opening.ownerId!] })}
             type="button"

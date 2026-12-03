@@ -11,9 +11,10 @@ import {
   type SceneGraph,
   type SidebarTab,
   type SnapshotCameraData,
+  useEditorTheme,
 } from '@pascal-app/editor'
 import { PascalWebXRButton } from '@webxr/plugin/pascal-editor'
-import { Hammer, Layers, Package, Palette, Settings } from 'lucide-react'
+import { Bot, Hammer, Layers, Package, Palette, Settings } from 'lucide-react'
 import Image from 'next/image'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -27,6 +28,7 @@ import {
 } from '@/lib/scene-signature'
 import { downloadSnapshot } from '@/lib/snapshot-download'
 import { useThumbnailAutosave } from '@/lib/use-thumbnail-autosave'
+import { AssistantPanel } from './assistant-panel'
 import { BuildTab } from './build-tab'
 import { EditorNavbar } from './editor-navbar'
 import { KitchenCommands } from './kitchen-browser'
@@ -123,6 +125,14 @@ const SIDEBAR_TABS: (Omit<SidebarTab, 'label'> & {
     ),
   },
   {
+    id: 'assistant',
+    label: /* i18n */ { id: 'app.sceneLoader.assistant', message: 'Assistant' },
+    component: AssistantPanel,
+    mobileDefaultSnap: 0.5,
+    mobileIcon: <Bot className="h-5 w-5" />,
+    icon: <Bot className="h-8 w-8" />,
+  },
+  {
     id: 'settings',
     label: /* i18n */ { id: 'app.sceneLoader.settings', message: 'Settings' },
     component: () => null,
@@ -166,13 +176,14 @@ function isLightPreviewQuery(searchParams: URLSearchParams): boolean {
 
 export function SceneLoader(props: SceneLoaderProps) {
   const webXRInstalled = useWebXRInstalled()
-  // The editor follows its host's `.dark` class, and this app keeps the editor
-  // dark: the page root carries it from the first paint, and <body> for the
-  // menus and dialogs the editor portals there.
+  // The editor follows its host's `.dark` class. The day/night switch owns that
+  // class: <body> carries it so the menus and dialogs the editor portals there
+  // flip with the rest of the app.
+  const theme = useEditorTheme()
   useEffect(() => {
-    document.body.classList.add('dark')
+    document.body.classList.toggle('dark', theme === 'dark')
     return () => document.body.classList.remove('dark')
-  }, [])
+  }, [theme])
   return (
     <WebXRFeatureRuntime enabled={webXRInstalled}>
       <SceneEditor {...props} />
@@ -182,10 +193,19 @@ export function SceneLoader(props: SceneLoaderProps) {
 
 function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   const i18n = usePascalI18n()
+  const editorTheme = useEditorTheme()
   const catalogVersion = i18n.getVersion()
   // biome-ignore lint/correctness/useExhaustiveDependencies: labels re-translate on a locale switch or a late registerMessages
   const sidebarTabs = useMemo(
-    () => SIDEBAR_TABS.map((tab) => ({ ...tab, label: i18n._(tab.label) })),
+    () =>
+      SIDEBAR_TABS.map((tab) => ({
+        ...tab,
+        // Assistant label is not in the .po catalogs yet: pick it by locale.
+        label:
+          tab.id === 'assistant' && i18n.getLocale().startsWith('ar')
+            ? 'المساعد'
+            : i18n._(tab.label),
+      })),
     [i18n, catalogVersion],
   )
   // A rename must reach the autosave body, which sends `meta.name`.
@@ -211,6 +231,50 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   const [saveError, setSaveError] = useState<string | null>(null)
 
   const lightPreview = isLightPreviewQuery(searchParams)
+
+  // Light 3D preference (opt-in, remembered in this browser only):
+  //   ?lite3d=1            save "shadows,ao,denoise" and reload with those flags
+  //   ?lite3d=ao,denoise   save just those flags (shadows, ao, denoise, outline)
+  //   ?lite3d=off          forget the preference and reload without flags
+  // Once saved, project pages without their own ?disable= get the flags
+  // automatically. postFx is never used: with it off the 3D view can be blank.
+  const lite3dParam = searchParams.get('lite3d')
+  const hasDisableParam = searchParams.has('disable')
+  useEffect(() => {
+    const key = 'pascal-lite3d'
+    const allowed = new Set(['shadows', 'ao', 'denoise', 'outline'])
+    const url = new URL(window.location.href)
+    let flags: string[] = []
+    if (lite3dParam === 'off') {
+      localStorage.removeItem(key)
+      url.searchParams.delete('lite3d')
+      url.searchParams.delete('disable')
+      window.location.replace(url.toString())
+      return
+    }
+    if (lite3dParam) {
+      flags =
+        lite3dParam === '1'
+          ? ['shadows', 'ao', 'denoise']
+          : lite3dParam
+              .split(',')
+              .map((f) => f.trim())
+              .filter((f) => allowed.has(f))
+      if (flags.length === 0) return
+      localStorage.setItem(key, flags.join(','))
+      url.searchParams.delete('lite3d')
+    } else if (!hasDisableParam) {
+      flags = (localStorage.getItem(key) ?? '')
+        .split(',')
+        .map((f) => f.trim())
+        .filter((f) => allowed.has(f))
+      if (flags.length === 0) return
+    } else {
+      return
+    }
+    url.searchParams.set('disable', flags.join(','))
+    window.location.replace(url.toString())
+  }, [lite3dParam, hasDisableParam])
 
   const handleLoad = useCallback(async () => initialScene, [initialScene])
 
@@ -371,9 +435,9 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   )
 
   return (
-    <div className="dark relative h-screen w-screen">
+    <div className={`${editorTheme === 'dark' ? 'dark ' : ''}relative h-screen w-screen`}>
       {conflict && (
-        <div className="dark pointer-events-auto absolute top-14 left-1/2 z-50 w-full max-w-md -translate-x-1/2 rounded-lg border border-border bg-background p-4 text-foreground shadow-xl">
+        <div className="pointer-events-auto absolute top-14 left-1/2 z-50 w-full max-w-md -translate-x-1/2 rounded-lg border border-border bg-background p-4 text-foreground shadow-xl">
           <h2 className="font-semibold text-sm">
             {i18n._({
               id: 'app.sceneLoader.anotherSessionSavedFirstRefresh',
@@ -405,7 +469,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         </div>
       )}
       {saveError && !conflict && (
-        <div className="dark pointer-events-auto absolute top-14 left-1/2 z-50 w-full max-w-md -translate-x-1/2 rounded-lg border border-destructive/50 bg-background px-4 py-2 text-center shadow-xl">
+        <div className="pointer-events-auto absolute top-14 left-1/2 z-50 w-full max-w-md -translate-x-1/2 rounded-lg border border-destructive/50 bg-background px-4 py-2 text-center shadow-xl">
           <p className="font-medium text-destructive text-xs">{saveError}</p>
         </div>
       )}

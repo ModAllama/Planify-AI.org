@@ -58,7 +58,7 @@ function ZoneItem({ zone }: { zone: ZoneNode }) {
       )}
       onClick={handleClick}
     >
-      <span className="mr-2">
+      <span className="me-2">
         <ColorDot
           color={zone.color}
           label={i18n._({
@@ -69,7 +69,7 @@ function ZoneItem({ zone }: { zone: ZoneNode }) {
           onChange={handleColorChange}
         />
       </span>
-      <Hexagon className="mr-1.5 h-3.5 w-3.5 shrink-0" />
+      <Hexagon className="me-1.5 h-3.5 w-3.5 shrink-0" />
       <span className="flex-1 truncate">{displayRoomName(zone.name ?? '', i18n)}</span>
       {/* Camera snapshot button */}
       <Popover onOpenChange={setCameraPopoverOpen} open={cameraPopoverOpen}>
@@ -94,7 +94,7 @@ function ZoneItem({ zone }: { zone: ZoneNode }) {
           <div className="flex flex-col gap-0.5">
             {zone.camera && (
               <button
-                className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-popover-foreground text-sm hover:bg-accent"
+                className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-start text-popover-foreground text-sm hover:bg-accent"
                 onClick={(e) => {
                   e.stopPropagation()
                   emitter.emit('camera-controls:view', { nodeId: zone.id })
@@ -106,7 +106,7 @@ function ZoneItem({ zone }: { zone: ZoneNode }) {
               </button>
             )}
             <button
-              className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-popover-foreground text-sm hover:bg-accent"
+              className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-start text-popover-foreground text-sm hover:bg-accent"
               onClick={(e) => {
                 e.stopPropagation()
                 emitter.emit('camera-controls:capture', { nodeId: zone.id })
@@ -118,7 +118,7 @@ function ZoneItem({ zone }: { zone: ZoneNode }) {
             </button>
             {zone.camera && (
               <button
-                className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-popover-foreground text-sm hover:bg-destructive hover:text-destructive-foreground"
+                className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-start text-popover-foreground text-sm hover:bg-destructive hover:text-destructive-foreground"
                 onClick={(e) => {
                   e.stopPropagation()
                   updateNode(zone.id, { camera: undefined })

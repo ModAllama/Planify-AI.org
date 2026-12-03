@@ -208,7 +208,7 @@ export function LoadBuildDialog({ pending, onCancel, onConfirm }: Props) {
           {schemaIssues.length > 0 && (
             <div className="space-y-2 rounded-md border bg-card p-3">
               <button
-                className="flex w-full items-center justify-between text-left"
+                className="flex w-full items-center justify-between text-start"
                 onClick={() => setShowSchemaIssues((v) => !v)}
                 type="button"
               >

@@ -153,7 +153,7 @@ export function ViewTabs({ pane, className }: { pane: ViewPaneIndex; className?:
                   message: 'Close {label}',
                   values: { label: viewLabel(view, i18n) },
                 })}
-                className="mr-1 flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                className="me-1 flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={view.onClose}
                 type="button"
               >
@@ -212,7 +212,7 @@ function MissingViewTab({ pane, viewId }: { pane: ViewPaneIndex; viewId: string 
           id: 'editor.views.viewBar.closeUnavailableView',
           message: 'Close this view',
         })}
-        className="mr-1 flex size-6 shrink-0 items-center justify-center rounded-full hover:bg-amber-500/20 focus-visible:ring-2 focus-visible:ring-ring"
+        className="me-1 flex size-6 shrink-0 items-center justify-center rounded-full hover:bg-amber-500/20 focus-visible:ring-2 focus-visible:ring-ring"
         onClick={() => leaveUnavailableView(pane)}
         title={i18n._({
           id: 'editor.views.viewBar.closeUnavailableView',

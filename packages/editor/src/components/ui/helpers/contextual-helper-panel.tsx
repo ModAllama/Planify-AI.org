@@ -37,7 +37,7 @@ import { useInRightStack } from '../right-stack'
 const CARD_CLASS =
   'pointer-events-none grid w-[252px] grid-cols-[max-content_1fr] gap-x-2.5 gap-y-1.5 rounded-xl border border-border bg-background/95 p-3 shadow-lg backdrop-blur-md'
 // On its own (no shared right column) it floats centred on the right edge.
-const FLOATING_CLASS = 'fixed top-1/2 right-4 z-40 -translate-y-1/2'
+const FLOATING_CLASS = 'fixed top-1/2 right-4 z-40 max-h-[calc(100dvh-5rem)] -translate-y-1/2 overflow-hidden'
 
 const TOKEN_CLASS = 'h-5 px-1.5 text-[10px]'
 
@@ -143,7 +143,7 @@ function ChipRow({
       aria-label={ariaLabel ?? label}
       className={cn(
         ROW_CLASS,
-        'pointer-events-auto cursor-pointer items-center rounded-md text-left transition-colors hover:bg-muted/60',
+        'pointer-events-auto cursor-pointer items-center rounded-md text-start transition-colors hover:bg-muted/60',
         disabled && 'opacity-45 saturate-0',
       )}
       data-guide-target={guideTarget}
@@ -574,7 +574,7 @@ export function ContextualHelperPanel({
         <button
           aria-controls={hintsId}
           aria-expanded={showAllHints}
-          className="pointer-events-auto col-span-2 min-h-7 rounded-md px-1 text-left text-[11px] text-muted-foreground hover:bg-muted/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          className="pointer-events-auto col-span-2 min-h-7 rounded-md px-1 text-start text-[11px] text-muted-foreground hover:bg-muted/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           onClick={() => setShowAllHints((value) => !value)}
           type="button"
         >

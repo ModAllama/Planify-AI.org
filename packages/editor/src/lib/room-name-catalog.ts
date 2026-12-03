@@ -32,6 +32,11 @@ export const ROOM_NAME_SECTIONS: readonly RoomNameSection[] = [
       'Home cinema',
       'Games room',
       'Sunroom',
+      'Majlis',
+      "Women's majlis",
+      'Diwaniya',
+      'Prayer room',
+      'Prep kitchen',
     ],
   },
   {
@@ -45,6 +50,8 @@ export const ROOM_NAME_SECTIONS: readonly RoomNameSection[] = [
       'Nursery',
       'Dressing room',
       'Walk-in closet',
+      "Maid's room",
+      "Driver's room",
     ],
   },
   {
@@ -60,7 +67,7 @@ export const ROOM_NAME_SECTIONS: readonly RoomNameSection[] = [
   {
     id: 'circulation',
     title: 'Circulation',
-    names: ['Entrance', 'Hallway', 'Corridor', 'Landing', 'Stairwell', 'Mudroom'],
+    names: ['Entrance', 'Hallway', 'Corridor', 'Landing', 'Stairwell', 'Mudroom', 'Guest entrance'],
   },
   {
     id: 'utility',
@@ -92,6 +99,7 @@ export const ROOM_NAME_SECTIONS: readonly RoomNameSection[] = [
       'Pool area',
       'Carport',
       'Garden shed',
+      'Outdoor majlis',
     ],
   },
 ]

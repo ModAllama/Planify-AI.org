@@ -1,0 +1,512 @@
+diff --git a/apps/editor/components/assistant-panel.tsx b/apps/editor/components/assistant-panel.tsx
+index 6921a3d..fafbcc6 100644
+--- a/apps/editor/components/assistant-panel.tsx
++++ b/apps/editor/components/assistant-panel.tsx
+@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
+ import { extractPlan, type Plan, validatePlan } from '@/lib/agent-plan'
+ import { type ApplyHandle, applyPlan, previewFit, siteBounds, undoPlan } from '@/lib/apply-plan'
+ import { looksLikeLayoutRequest } from '@/lib/design-brief'
+-import { type LogEntry, type RunState, resumeRun } from '@/lib/design-state'
++import { answerRun, type LogEntry, type RunState, resumeRun } from '@/lib/design-state'
+ import { checkDesign, type Violation } from '@/lib/design-rules'
+ 
+ type Msg = {
+@@ -188,7 +188,7 @@ export function AssistantPanel() {
+     try {
+       if (resume) {
+         // Continue: same state and step log, nothing reset. The server keeps nothing, so the saved state is the memory.
+-        state = resumeRun(resume)
++        state = resume.status === 'running' ? resume : resumeRun(resume)
+       } else {
+         const lot = siteBounds()
+         state = (
+@@ -220,7 +220,11 @@ export function AssistantPanel() {
+         }
+       }
+       if (state.status === 'done' || state.status === 'asked') {
+-        if (projectId) clearSaved(projectId)
++        // A finished run is cleared. A run waiting for the user's answer stays saved: the answer resumes it.
++        if (projectId) {
++          if (state.status === 'done') clearSaved(projectId)
++          else keep()
++        }
+         setRun(null)
+         await load(projectId as string, savedId ?? conv?.id)
+         return 'saved'
+@@ -252,7 +256,13 @@ export function AssistantPanel() {
+       const answering = last?.role === 'assistant' && last.modelUsed === 'design agent (questions)'
+       const firstAsk = answering ? [...messages].reverse().find((m) => m.role === 'user')?.content : undefined
+       if (looksLikeLayoutRequest(text) || answering) {
+-        const outcome = await runDesign(answering && firstAsk ? `${firstAsk}\n${text}` : text, text, newConversation)
++        // The user is answering the agent's questions: resume the saved run (same state and steps, the
++        // answer joins the prompt). Without a saved run (other browser) fall back to the old way.
++        const savedRun = answering && projectId ? readSaved(projectId) : null
++        const answerState = savedRun && savedRun.state.status === 'asked' ? answerRun(savedRun.state, text) : undefined
++        const outcome = answerState
++          ? await runDesign(savedRun?.message ?? text, text, false, answerState)
++          : await runDesign(answering && firstAsk ? `${firstAsk}\n${text}` : text, text, newConversation)
+         if (outcome === 'saved') {
+           setDraft('')
+           return
+diff --git a/apps/editor/lib/design-agent.ts b/apps/editor/lib/design-agent.ts
+index cc78316..868629b 100644
+--- a/apps/editor/lib/design-agent.ts
++++ b/apps/editor/lib/design-agent.ts
+@@ -1,6 +1,7 @@
+ import fs from 'node:fs'
+ import path from 'node:path'
+-import { formatLayout, loadKnowledge, searchLayouts } from './design-knowledge'
++import { formatLayout, listSkills, loadKnowledge, searchLayouts } from './design-knowledge'
++import { statedBedrooms } from './design-brief'
+ import type { ChatMessage } from './llm'
+ import {
+   addKnowledge,
+@@ -10,7 +11,9 @@ import {
+   executeAction,
+   knowledgeCalls,
+   type LogEntry,
++  MAX_ASKS,
+   MAX_KNOWLEDGE_CALLS,
++  REQUIRED_NOTES,
+   boxOf,
+   groundStair,
+   maxSteps,
+@@ -28,6 +31,7 @@ const FALLBACK_SKILL = `## Always
+ - One tool call per reply. Reply with ONE JSON object only: {"why":"max 15 words","action":"<tool>","args":{...}}.
+ - Units are metres. x runs east, z runs south. Rooms are rectangles inside the allowed box.
+ - Use exact room names. If a tool rejects your action, fix that one thing.
++- Read your sources (load_skill, search_reference_layouts) before set_program. Ask the user (ask_user) when something essential is missing or you are stuck.
+ ## Stage brief
+ Call set_brief (assume 3 bedrooms and 3 bathrooms if not stated; floors 1 or 2), or ask_user for something essential.
+ ## Stage program
+@@ -79,6 +83,11 @@ export function compactState(state: RunState): string {
+   const lines: string[] = []
+   lines.push(`USER REQUEST: ${state.message.replace(/\s+/g, ' ').slice(0, 600)}`)
+   lines.push(`LOT: ${state.lot.width} x ${state.lot.depth} m (${state.lotSource}). Allowed box for rooms: x ${fmt(bx.x0)}..${fmt(bx.x1)}, z ${fmt(bx.z0)}..${fmt(bx.z1)}.`)
++  if (state.qa?.length) {
++    lines.push('THE USER ANSWERED YOUR QUESTIONS (treat as facts):')
++    for (const x of state.qa) lines.push(`- Asked: ${x.q.join(' / ')} -> Answer: ${x.a}`)
++  }
++  lines.push(`Questions to the user used: ${state.asks ?? 0} of ${MAX_ASKS}.`)
+   if (state.floors === 2) {
+     lines.push(state.floor === 1 ? 'FLOOR: designing the UPPER floor (2 of 2). The ground floor is finished.' : 'FLOOR: designing the GROUND floor (1 of 2). The upper floor comes next.')
+     if (state.floor === 1 && state.ground) {
+@@ -115,6 +124,9 @@ export function compactState(state: RunState): string {
+   if (rep >= 2) {
+     lines.push(`WARNING: your last ${rep} calls were the same rejected call. Do NOT send it again. Use the nearest free spot from the rejection, or change the size, or place a different room first.`)
+   }
++  if (rep >= 3 || state.stuck >= 4) {
++    lines.push('You are stuck. If you cannot fix it yourself, call ask_user now with one short question for the user (for example which room to shrink or drop).')
++  }
+   const recent = state.log.slice(-4)
+   if (recent.length) {
+     lines.push('RECENT STEPS:')
+@@ -134,6 +146,7 @@ export function buildMessages(state: RunState, skill: string): ChatMessage[] {
+     state.floors === 2 ? skillSection(skill, state.floor === 1 ? 'Two floors upper' : 'Two floors ground') : '',
+     'TOOLS YOU MAY CALL NOW:',
+     tools,
++    ALLOWED[stage].includes('load_skill') ? `NOTES AVAILABLE (load_skill name): ${listSkills().join(', ')}` : '',
+     'Reply with exactly one JSON object and nothing else: {"why":"max 15 words","action":"<tool name>","args":{...}}',
+     state.ar ? 'Write room names and notes in Arabic.' : 'Write room names and notes in the language of the user request.',
+   ]
+@@ -177,6 +190,30 @@ export function parseAction(reply: string): ParsedAction {
+   return { ok: true, action: parsed.data, why: typeof why === 'string' ? why.slice(0, 120) : '' }
+ }
+ 
++/**
++ * Rules about HOW the agent works, not about the design: it must ask when key facts are missing and
++ * read its sources before it writes the program. Returns a rejection text, or null when fine.
++ */
++export function preflight(state: RunState, action: Action): string | null {
++  if (action.action === 'set_brief' && (state.asks ?? 0) === 0) {
++    const missing: string[] = []
++    if (state.lotSource === 'assumed') missing.push('the lot size (width x depth in metres)')
++    if (!statedBedrooms(state.message)) missing.push('how many bedrooms and bathrooms')
++    if (missing.length > 0) {
++      return `Before set_brief you must ask the user: the request does not say ${missing.join(' or ')}. Call ask_user once with up to 3 short questions (also ask about anything else essential, for example floors or a separate guest wing). After the answer, call set_brief.`
++    }
++  }
++  if (action.action === 'set_program' && state.floor !== 1) {
++    const have = new Set((state.knowledge ?? []).map((k) => k.title))
++    const need = REQUIRED_NOTES.filter((n) => !have.has(n))
++    if (need.length > 0) {
++      const calls = need.map((n) => (n === 'reference layouts' ? 'search_reference_layouts' : `load_skill {"name":"${n}"}`))
++      return `Before set_program you must read your sources. Still to do: ${calls.join(', ')}. Then write the program using them.`
++    }
++  }
++  return null
++}
++
+ /** How many of the latest log entries are the same rejected call (same tool, same args). */
+ export function repeatedRejects(state: RunState): number {
+   const last = state.log[state.log.length - 1]
+@@ -251,9 +288,15 @@ export async function runStep(state: RunState, llm: StepLlm): Promise<{ state: R
+       ok = false
+       result = `Knowledge call limit (${MAX_KNOWLEDGE_CALLS}) reached. Continue with the design tools.`
+     } else if (a.action === 'load_skill') {
+-      const k = loadKnowledge(a.args.name)
+-      next = addKnowledge(state, a.args.name, clip(k.text, 1800))
+-      result = `Loaded ${a.args.name}. It is now in your notes.`
++      const names = listSkills()
++      if (!names.includes(a.args.name)) {
++        ok = false
++        result = `No note named "${a.args.name}". Available: ${names.join(', ')}`
++      } else {
++        const k = loadKnowledge(a.args.name)
++        next = addKnowledge(state, a.args.name, clip(k.text, 1800))
++        result = `Loaded ${a.args.name}. It is now in your notes.`
++      }
+     } else {
+       const found = searchLayouts({
+         bedrooms: a.args.bedrooms ?? state.brief?.bedrooms,
+@@ -262,6 +305,7 @@ export async function runStep(state: RunState, llm: StepLlm): Promise<{ state: R
+         features: a.args.features ?? state.brief?.features,
+       })
+       if (found.length === 0) {
++        next = addKnowledge(state, 'reference layouts', 'No reference layouts are stored yet. Design it yourself with the method.')
+         result = 'No reference layouts found. Design it yourself with the method.'
+       } else {
+         next = addKnowledge(state, 'reference layouts', found.map((l) => clip(formatLayout(l), 1400)).join('\n---\n'))
+@@ -281,10 +325,16 @@ export async function runStep(state: RunState, llm: StepLlm): Promise<{ state: R
+       model: res.model,
+     }
+   }
+-  const outcome = executeAction(state, parsed.action)
++  const blocked = preflight(state, parsed.action)
++  const outcome = blocked ? { state, ok: false, result: blocked } : executeAction(state, parsed.action)
+   const entry: LogEntry = { n, stage, action: parsed.action.action, why: parsed.why, ok: outcome.ok, result: clip(outcome.result, 420), sig: sigOf(parsed.action) }
+   const stuck = outcome.ok ? 0 : state.stuck + 1
+-  const failed = stuck >= 7
++  const failed = stuck >= 7 && (state.asks ?? 0) >= MAX_ASKS
++  // Stuck for good: ask the user what to change instead of giving up (the answer resumes the same run).
++  const askNow = stuck >= 7 && !failed
++  const stuckQuestion = state.ar
++    ? `\u0639\u0644\u0642\u062a \u0641\u064a \u0647\u0630\u0647 \u0627\u0644\u062e\u0637\u0648\u0629: ${clip(outcome.result, 160)} \u0645\u0627\u0630\u0627 \u0623\u063a\u064a\u0651\u0631 (\u0623\u0635\u063a\u0651\u0631 \u063a\u0631\u0641\u0629\u060c \u0623\u062d\u0630\u0641 \u063a\u0631\u0641\u0629\u060c \u0623\u0645\u0627\u0643\u0646 \u0645\u062e\u062a\u0644\u0641\u0629)\u061f`
++    : `I am stuck on this step: ${clip(outcome.result, 160)} What should I change (shrink a room, drop a room, different places)?`
+   // The same rejected call twice in a row: shift the model order so another model answers next.
+   const repeated = !outcome.ok && repeatedRejects({ ...state, log: [...state.log, entry] }) >= 2
+   return {
+@@ -293,6 +343,7 @@ export async function runStep(state: RunState, llm: StepLlm): Promise<{ state: R
+       stuck,
+       ...(repeated ? { rotate: (state.rotate ?? 0) + 1 } : {}),
+       log: [...state.log, entry],
++      ...(askNow ? { status: 'asked' as const, questions: [stuckQuestion], asks: (state.asks ?? 0) + 1, stuck: 0 } : {}),
+       ...(failed ? { status: 'failed' as const, failure: 'Too many rejected steps in a row. Your progress is saved: press Continue.' } : {}),
+     },
+     entry,
+diff --git a/apps/editor/lib/design-brief.ts b/apps/editor/lib/design-brief.ts
+index e37e8ba..8d566c0 100644
+--- a/apps/editor/lib/design-brief.ts
++++ b/apps/editor/lib/design-brief.ts
+@@ -22,3 +22,14 @@ export function lotFromText(text: string): { width: number; depth: number } | nu
+   const depth = Number(m[2])
+   return width >= 8 && depth >= 8 && width <= 90 && depth <= 90 ? { width, depth } : null
+ }
++
++const NUM_WORD = 'one|two|three|four|five|six|seven|eight'
++/** Does the request say how many bedrooms? ("4 bedrooms", "three bed", Arabic "4 \u063a\u0631\u0641 \u0646\u0648\u0645"). */
++export function statedBedrooms(text: string): boolean {
++  const t = latinDigits(text)
++  return (
++    new RegExp(`(\\d+|${NUM_WORD})\\s*(?:-|\\s)?\\s*(?:bed ?rooms?|beds?|br\\b)`, 'i').test(t) ||
++    /(\d+)\s*(?:\u063a\u0631\u0641|\u063a\u0631\u0641\u0629)/.test(t) ||
++    /(?:\u063a\u0631\u0641|\u063a\u0631\u0641\u0629)\s*(?:\u0646\u0648\u0645\s*)?(\d+)/.test(t)
++  )
++}
+diff --git a/apps/editor/lib/design-knowledge.ts b/apps/editor/lib/design-knowledge.ts
+index bd043f6..80357f2 100644
+--- a/apps/editor/lib/design-knowledge.ts
++++ b/apps/editor/lib/design-knowledge.ts
+@@ -39,13 +39,28 @@ export function isSkillName(v: string): v is SkillName {
+   return (SKILL_NAMES as readonly string[]).includes(v)
+ }
+ 
+-export function loadKnowledge(name: SkillName): { text: string; source: 'file' | 'built-in' } {
++/** The notes the agent can load: the built-in names plus every .md file in skills/house-design/knowledge/. */
++export function listSkills(): string[] {
++  const found = new Set<string>(SKILL_NAMES)
++  for (const root of roots()) {
++    try {
++      for (const f of fs.readdirSync(path.join(root, 'knowledge'))) {
++        if (f.endsWith('.md') && f.toLowerCase() !== 'readme.md') found.add(f.slice(0, -3))
++      }
++      break
++    } catch {}
++  }
++  return [...found].filter((n) => /^[a-z0-9_-]{1,40}$/.test(n))
++}
++
++export function loadKnowledge(name: string): { text: string; source: 'file' | 'built-in' } {
++  if (!/^[a-z0-9_-]{1,40}$/.test(name)) return { text: '', source: 'built-in' }
+   for (const root of roots()) {
+     try {
+       return { text: fs.readFileSync(path.join(root, 'knowledge', `${name}.md`), 'utf8').trim(), source: 'file' }
+     } catch {}
+   }
+-  return { text: FALLBACK[name], source: 'built-in' }
++  return { text: isSkillName(name) ? FALLBACK[name] : '', source: 'built-in' }
+ }
+ 
+ let layoutCache: RefLayout[] | null = null
+diff --git a/apps/editor/lib/design-state.ts b/apps/editor/lib/design-state.ts
+index f04c709..a32ba86 100644
+--- a/apps/editor/lib/design-state.ts
++++ b/apps/editor/lib/design-state.ts
+@@ -76,6 +76,8 @@ export type RunState = {
+   repairRounds: number
+   lastCheck: { score: number; issues: string[] } | null
+   log: LogEntry[]
++  asks?: number // how many times ask_user was used
++  qa?: { q: string[]; a: string }[] // the user's answers to the agent's questions
+   bonus?: number // extra steps granted by each resume
+   rotate?: number // how many times the model order was shifted after a repeated rejection or no answer
+   floors?: 1 | 2 // set by set_brief
+@@ -160,15 +162,18 @@ export function stageOf(state: RunState): Stage {
+ }
+ 
+ export const KNOWLEDGE_TOOLS = ['load_skill', 'search_reference_layouts'] as const
+-export const MAX_KNOWLEDGE_CALLS = 4
++export const MAX_KNOWLEDGE_CALLS = 6
++export const MAX_ASKS = 3
++/** Notes the agent must have read before it writes the program. */
++export const REQUIRED_NOTES = ['saudi_building_code', 'spatial_planning', 'reference layouts'] as const
+ export const SKILL_ENUM = ['saudi_building_code', 'spatial_planning'] as const
+ 
+ export const ALLOWED: Record<Stage, string[]> = {
+-  brief: ['set_brief', 'ask_user'],
+-  program: ['load_skill', 'search_reference_layouts', 'set_program'],
+-  adjacency: ['load_skill', 'search_reference_layouts', 'set_adjacency'],
+-  placement: ['search_reference_layouts', 'place_room', 'move_room', 'resize_room', 'remove_room'],
+-  review: ['check_plan', 'place_room', 'move_room', 'resize_room', 'remove_room', 'finish'],
++  brief: ['load_skill', 'search_reference_layouts', 'set_brief', 'ask_user'],
++  program: ['load_skill', 'search_reference_layouts', 'set_program', 'ask_user'],
++  adjacency: ['load_skill', 'search_reference_layouts', 'set_adjacency', 'ask_user'],
++  placement: ['search_reference_layouts', 'place_room', 'move_room', 'resize_room', 'remove_room', 'ask_user'],
++  review: ['check_plan', 'place_room', 'move_room', 'resize_room', 'remove_room', 'finish', 'ask_user'],
+   done: [],
+ }
+ 
+@@ -220,7 +225,7 @@ export const actionSchema = z.discriminatedUnion('action', [
+   z.object({ action: z.literal('move_room'), args: z.object({ name, ...pos }) }),
+   z.object({ action: z.literal('resize_room'), args: z.object({ name, w: z.number().positive(), d: z.number().positive() }) }),
+   z.object({ action: z.literal('remove_room'), args: z.object({ name }) }),
+-  z.object({ action: z.literal('load_skill'), args: z.object({ name: z.enum(SKILL_ENUM) }) }),
++  z.object({ action: z.literal('load_skill'), args: z.object({ name: z.string().regex(/^[a-z0-9_-]{1,40}$/) }) }),
+   z.object({
+     action: z.literal('search_reference_layouts'),
+     args: z.object({ bedrooms: z.number().int().min(1).max(10).optional(), features: z.array(z.string().max(30)).max(6).optional() }).passthrough(),
+@@ -232,7 +237,7 @@ export type Action = z.infer<typeof actionSchema>
+ 
+ /** One line per tool, for the prompt. */
+ export const TOOL_HELP: Record<string, string> = {
+-  ask_user: '{"questions":["..."]}  ask at most 3 short questions, only if something essential is missing',
++  ask_user: '{"questions":["..."]}  ask the user at most 3 short questions (at most 3 times in a run). Use it when something essential is missing or you are stuck. The run pauses until the user answers',
+   set_brief: '{"bedrooms":3,"bathrooms":3,"floors":1,"features":["majlis"],"notes":"short"}  floors is 1 or 2 (the number of storeys the user asked for; default 1). bedrooms and bathrooms are the totals for the whole house',
+   set_program: '{"rooms":[{"name":"Majlis","type":"majlis","area":26}, ...]}  type is one of ' + KINDS.join('|') + '; area in m2',
+   set_adjacency: '{"pairs":[{"a":"Kitchen","b":"Dining","rule":"adjacent"},{"a":"Majlis","b":"Bedroom 1","rule":"apart"}]}',
+@@ -241,7 +246,7 @@ export const TOOL_HELP: Record<string, string> = {
+   move_room: '{"name":"Kitchen","x":3,"z":0}  or {"name":"Kitchen","rel":{...}}',
+   resize_room: '{"name":"Kitchen","w":3.5,"d":4}',
+   remove_room: '{"name":"Kitchen"}  takes it off the plan so it can be placed again',
+-  load_skill: '{"name":"spatial_planning"}  reads a knowledge note (read-only). name: ' + SKILL_ENUM.join('|') + '. Max 4 knowledge calls per run',
++  load_skill: '{"name":"spatial_planning"}  reads a knowledge note (read-only). The names are listed in NOTES AVAILABLE. Max 6 knowledge calls per run',
+   search_reference_layouts: '{"bedrooms":4,"features":["majlis"]}  returns the closest example layouts for this lot (read-only). Copy ideas, not numbers blindly',
+   check_plan: '{}  runs all checks and lists what to fix',
+   finish: '{}  only after check_plan; hands the plan to the user for preview',
+@@ -319,6 +324,19 @@ export function resumeRun(state: RunState): RunState {
+   return { ...state, status: 'running', failure: null, stuck: 0, bonus: (state.bonus ?? 0) + RESUME_BONUS }
+ }
+ 
++/** The user answered the agent's questions: the run goes on from its saved state, the answer joins the prompt. */
++export function answerRun(state: RunState, answer: string): RunState {
++  return {
++    ...state,
++    status: 'running',
++    failure: null,
++    stuck: 0,
++    questions: [],
++    bonus: (state.bonus ?? 0) + 10,
++    qa: [...(state.qa ?? []), { q: state.questions, a: answer.trim().slice(0, 600) }],
++  }
++}
++
+ const SPOT_STEP = 0.25
+ 
+ /**
+@@ -463,8 +481,11 @@ export function executeAction(state: RunState, action: Action): Outcome {
+     case 'search_reference_layouts':
+       return reject(state, 'Knowledge tools run on the server (runStep), not in executeAction.')
+     case 'ask_user':
++      if ((state.asks ?? 0) >= MAX_ASKS) {
++        return reject(state, `You already asked ${MAX_ASKS} times. Decide with sensible assumptions and say them in notes.`)
++      }
+       return {
+-        state: { ...state, status: 'asked', questions: action.args.questions },
++        state: { ...state, status: 'asked', questions: action.args.questions, asks: (state.asks ?? 0) + 1 },
+         ok: true,
+         result: 'Questions sent to the user.',
+       }
+diff --git a/apps/editor/lib/design.test.ts b/apps/editor/lib/design.test.ts
+index abeefbf..74bb955 100644
+--- a/apps/editor/lib/design.test.ts
++++ b/apps/editor/lib/design.test.ts
+@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test'
+ import { finalText, handleDesignStart, handleDesignStep } from './agent-design'
+ import { fitPlanToLot, validatePlan } from './agent-plan'
+ import { buildMessages, compactState, loadSkill, NO_MODEL_LIMIT, repeatedRejects, parseAction, runStep, skillSection, type StepLlm } from './design-agent'
+-import { loadLayouts, loadKnowledge, searchLayouts } from './design-knowledge'
+-import { latinDigits, looksLikeLayoutRequest, lotFromText } from './design-brief'
++import { listSkills, loadLayouts, loadKnowledge, searchLayouts } from './design-knowledge'
++import { latinDigits, looksLikeLayoutRequest, lotFromText, statedBedrooms } from './design-brief'
+ import { checkDesign, kindOf, sharedWall } from './design-rules'
+-import { type Action, executeAction, maxSteps, newRun, RESUME_BONUS, resumeRun, type RunState, stageOf, suggestSpot, toPlan } from './design-state'
++import { type Action, answerRun, executeAction, maxSteps, newRun, RESUME_BONUS, resumeRun, type RunState, stageOf, suggestSpot, toPlan } from './design-state'
+ 
+ const sq = (x: number, z: number, w: number, d: number) => [
+   [x, z],
+@@ -13,7 +13,7 @@ const sq = (x: number, z: number, w: number, d: number) => [
+   [x + w, z + d],
+   [x, z + d],
+ ]
+-const fresh = () => newRun({ runId: 'r1', message: 'villa 20x20', ar: false, lot: { width: 20, depth: 20 }, lotSource: 'message' })
++const fresh = () => newRun({ runId: 'r1', message: 'villa 20x20 with 3 bedrooms', ar: false, lot: { width: 20, depth: 20 }, lotSource: 'message' })
+ const act = (state: RunState, a: Action) => executeAction(state, a)
+ 
+ /** Drives a state through brief, program and adjacency with a small 6-room program. */
+@@ -182,7 +182,12 @@ describe('agent loop', () => {
+     expect(r.entry?.ok).toBe(false)
+     s = r.state
+     for (let k = 0; k < 8 && s.status === 'running'; k++) s = (await runStep(s, llm)).state
+-    expect(s.status).toBe('failed')
++    // stuck for good: it asks the user first; with no asks left it fails
++    expect(s.status).toBe('asked')
++    expect(s.questions.length).toBe(1)
++    let t = { ...s, status: 'running' as const, stuck: 6, asks: 3 }
++    for (let k = 0; k < 3 && t.status === 'running'; k++) t = (await runStep(t, llm)).state
++    expect(t.status).toBe('failed')
+   })
+ 
+   test('runStep: no model answering fails after 3 tries and never throws', async () => {
+@@ -297,13 +302,14 @@ describe('knowledge tools and reference layouts (7B4c)', () => {
+     await runStep(s, llm)
+     expect(seen[seen.length - 1]!.includes('NOTES YOU LOADED')).toBe(true)
+     expect(seen[seen.length - 1]!.includes('villa_20x20_4bed_majlis')).toBe(true)
+-    // 4 knowledge calls max: the 3rd and later are refused
++    // 6 knowledge calls max: later ones are refused
+     let t = s
+-    for (let k = 0; k < 3; k++) t = (await runStep(t, llm)).state
++    for (let k = 0; k < 6; k++) t = (await runStep(t, llm)).state
+     expect(t.log.filter((e) => !e.ok).length > 0).toBe(true)
+-    // not allowed at the brief stage
+-    const r = await runStep(fresh(), async () => ({ ok: true, reply: '{"why":"x","action":"load_skill","args":{"name":"spatial_planning"}}', model: 'm' }))
++    // an unknown note name is refused with the list
++    const r = await runStep(fresh(), async () => ({ ok: true, reply: '{"why":"x","action":"load_skill","args":{"name":"nope_note"}}', model: 'm' }))
+     expect(r.entry?.ok).toBe(false)
++    expect(r.entry?.result.includes('spatial_planning')).toBe(true)
+   })
+ 
+   test('code note says no verified values', () => {
+@@ -512,4 +518,53 @@ describe('resume, repeated rejections, no-reply (7B4e)', () => {
+     const again = await runStep(resumeRun(over.state), llm)
+     expect(again.entry?.ok).toBe(true)
+   })
++
++  test('brief gate: the agent must ask first when bedrooms or the lot are missing', async () => {
++    const brief: StepLlm = async () => ({ ok: true, reply: '{"why":"x","action":"set_brief","args":{"bedrooms":3,"bathrooms":3}}', model: 'm' })
++    const vague = newRun({ runId: 'r2', message: 'design me a villa', ar: false, lot: { width: 20, depth: 20 }, lotSource: 'assumed' })
++    const r = await runStep(vague, brief)
++    expect(r.entry?.ok).toBe(false)
++    expect(r.entry?.result.includes('ask_user')).toBe(true)
++    expect(statedBedrooms('villa with 4 bedrooms')).toBe(true)
++    expect(statedBedrooms('\u0641\u064a\u0644\u0627 4 \u063a\u0631\u0641 \u0646\u0648\u0645')).toBe(true)
++    expect(statedBedrooms('villa 20x20')).toBe(false)
++    const asked = await runStep(vague, async () => ({ ok: true, reply: '{"why":"missing","action":"ask_user","args":{"questions":["Lot size?","How many bedrooms?"]}}', model: 'm' }))
++    expect(asked.state.status).toBe('asked')
++    expect(asked.state.asks).toBe(1)
++  })
++
++  test('answerRun resumes the same run with the answer in the prompt', async () => {
++    const vague = newRun({ runId: 'r3', message: 'design me a villa', ar: false, lot: { width: 20, depth: 20 }, lotSource: 'assumed' })
++    const asked = (await runStep(vague, async () => ({ ok: true, reply: '{"why":"m","action":"ask_user","args":{"questions":["Bedrooms?"]}}', model: 'm' }))).state
++    const back = answerRun(asked, '4 bedrooms, lot 15x25')
++    expect(back.status).toBe('running')
++    expect(back.log.length).toBe(asked.log.length)
++    let seen = ''
++    const r = await runStep(back, async (m) => {
++      seen = m.map((x) => x.content).join('\n')
++      return { ok: true, reply: '{"why":"ok","action":"set_brief","args":{"bedrooms":4,"bathrooms":4}}', model: 'm' }
++    })
++    expect(seen.includes('4 bedrooms, lot 15x25')).toBe(true)
++    expect(r.entry?.ok).toBe(true)
++  })
++
++  test('program gate: sources must be read first; no reference found still counts as read', async () => {
++    const prog = '{"why":"x","action":"set_program","args":{"rooms":[{"name":"Majlis","type":"majlis","area":30},{"name":"Hall","type":"hall","area":10},{"name":"Bed 1","type":"bed","area":14}]}}'
++    let s = executeAction(fresh(), { action: 'set_brief', args: { bedrooms: 3, bathrooms: 3 } }).state
++    const r = await runStep(s, async () => ({ ok: true, reply: prog, model: 'm' }))
++    expect(r.entry?.ok).toBe(false)
++    expect(r.entry?.result.includes('saudi_building_code')).toBe(true)
++    expect(r.entry?.result.includes('search_reference_layouts')).toBe(true)
++    for (const reply of ['{"why":"a","action":"load_skill","args":{"name":"saudi_building_code"}}', '{"why":"b","action":"load_skill","args":{"name":"spatial_planning"}}', '{"why":"c","action":"search_reference_layouts","args":{}}']) {
++      s = (await runStep(s, async () => ({ ok: true, reply, model: 'm' }))).state
++    }
++    const titles = (s.knowledge ?? []).map((k) => k.title)
++    expect(titles.includes('saudi_building_code') && titles.includes('spatial_planning') && titles.includes('reference layouts')).toBe(true)
++  })
++
++  test('notes are listed from the knowledge folder', () => {
++    const names = listSkills()
++    expect(names.includes('spatial_planning') && names.includes('saudi_building_code')).toBe(true)
++    expect(loadKnowledge('../etc/passwd').text).toBe('')
++  })
+ })
+diff --git a/apps/editor/skills/house-design/SKILL.md b/apps/editor/skills/house-design/SKILL.md
+index 9f6f2f8..8ee1410 100644
+--- a/apps/editor/skills/house-design/SKILL.md
++++ b/apps/editor/skills/house-design/SKILL.md
+@@ -15,7 +15,9 @@ EN: This is the playbook the design agent loads. The model makes every design de
+ - Units are metres. x runs east, z runs south. Rooms are rectangles. The house must stay inside the allowed box shown in the state.
+ - Use the exact room names from the program. Name rooms in the user's language.
+ - If a tool rejects your action, read the reason and fix that one thing. Do not repeat the same call. A rejection can name the nearest free spot: use it, or choose another size or place, then continue.
+-- Read-only knowledge tools exist: load_skill (notes: spatial_planning, saudi_building_code) and search_reference_layouts (example layouts). They change nothing. Use them before you decide, at most 4 calls in the run. Loaded notes appear in your state under NOTES YOU LOADED.
++- Your sources are read-only tools: load_skill (notes listed in NOTES AVAILABLE, for example saudi_building_code for the hard limits and spatial_planning for the architectural method) and search_reference_layouts (earlier example designs). They change nothing. At most 6 calls in the run. Loaded notes appear in your state under NOTES YOU LOADED. Read them and USE them: say in "why" which rule or example you follow.
++- You talk to the user. Use ask_user when something essential is missing or when you are stuck (at most 3 times in a run, at most 3 short questions each time). The run pauses, the user answers, and you continue with the answer in your state. Never guess a fact that changes the design: ask. Do not ask about things you can decide with a sensible assumption.
++- If a note says it has no verified values (for example saudi_building_code), never invent code numbers. Ask the user for the rule if it matters, or say it is an assumption in notes.
+ - Reference layouts are examples written as starting patterns, not approved designs. Adapt them to this lot: never copy coordinates that do not fit.
+ - Never claim a building-code number. Sizes below are typical working values, not code.
+ 
+@@ -23,14 +25,14 @@ EN: This is the playbook the design agent loads. The model makes every design de
+ 
+ Goal: know how many bedrooms and bathrooms, and which special rooms the user wants.
+ 1. Read the request. If it says "villa" and gives a lot size, assume a family villa with a majlis.
+-2. If bedrooms or bathrooms are not stated, assume 3 bedrooms and 3 bathrooms and say so in notes. Ask the user (ask_user, at most 3 short questions) only when something essential could change the whole design, for example "do you need a separate guest wing".
++2. ASK FIRST. If the request does not give the lot size, or the number of bedrooms and bathrooms, you must call ask_user before set_brief (the tool refuses set_brief until you did). In that one call, ask up to 3 short questions covering what is missing and the most important open points, for example: lot size, number of bedrooms and bathrooms, one floor or two, majlis for guests or a separate guest wing, maid or driver room. Write the questions in the user's language, one idea per question. If everything essential is in the request, do not ask: go to set_brief and say your assumptions in notes.
+ 3. If the user asks for more than 2 floors, use floors 2 and say so in notes: only 1 or 2 floors are supported.
+ 4. Call set_brief with floors (1 or 2: how many storeys the user asked for; 1 if not said), bedrooms, bathrooms (totals for the whole house), features (for example majlis, maid room, driver room) and notes (assumptions).
+ 
+ ## Stage program
+ 
+ Goal: the room list with a target area for each room, inside the area budget.
+-0. Before set_program, call search_reference_layouts once (and load_skill spatial_planning if you need the zoning rules). Then decide the program yourself.
++0. READ YOUR SOURCES FIRST (the tool refuses set_program until you did): load_skill saudi_building_code, load_skill spatial_planning, and search_reference_layouts. Then decide the program yourself, using what they say. If the saudi_building_code note has no values, ask the user (ask_user) only if a code rule is essential for this house, otherwise continue and say it is not code-checked.
+ 1. Include a Hall or corridor (type hall), 1.2 to 1.5 m wide and long enough to touch most rooms. Without it the rooms cannot be reached.
+ 2. Typical areas in m2 (assumptions): majlis 20-32, living 18-30, dining 12-20, kitchen 10-16, master bedroom 18-24, other bedroom 12-16, bathroom 4-7, laundry 4-6, store 4-6, entrance 6-10, hall 8-20.
+ 3. Give the master bedroom its own bathroom. Give each other bedroom a bathroom next to it or one shared bathroom for two bedrooms.
+@@ -47,7 +49,7 @@ Rules of thumb (Gulf villa, from a study of Jeddah houses and general planning g
+ - Master bedroom next to its bathroom. Each bedroom next to a bathroom.
+ - Living next to dining.
+ - Hall touches: entrance, majlis, living, dining, kitchen and every bedroom.
+-If you have not loaded spatial_planning yet, you may do it now. Call set_adjacency with pairs. Use rule "adjacent" or "apart".
++Use the spatial_planning note for the pairs. Call set_adjacency with pairs. Use rule "adjacent" or "apart".
+ 
+ ## Stage placement
+ 
+@@ -62,6 +64,8 @@ Method (a hall in the middle, public rooms on one long side, private rooms on th
+ 
+ ## Stage review
+ 
++If you are stuck (the same problem rejected again and again, or no way to fit a room), call ask_user with one short question: which room to shrink or drop, or whether a bigger lot or a second floor is possible.
++
+ Goal: check the plan and repair it, at most 2 repair rounds.
+ 1. Call check_plan. It returns a score and a list of problems (rooms not touching the hall, detached rooms, wanted neighbours not touching, areas far from target, empty space between rooms).
+ 2. Fix the listed problems with the smallest change: move or resize one room at a time. Then call check_plan again.

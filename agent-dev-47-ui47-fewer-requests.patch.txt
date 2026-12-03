@@ -1,0 +1,178 @@
+diff --git a/apps/editor/app/api/agent/design/route.ts b/apps/editor/app/api/agent/design/route.ts
+--- a/apps/editor/app/api/agent/design/route.ts
++++ b/apps/editor/app/api/agent/design/route.ts
+@@ -38,3 +38,9 @@ export async function POST(request: Request) {
+       // Shift the model order when asked (repeated rejection or no answer), so another model goes first.
+-      const order = [config.model, ...config.fallbackModels].filter((m): m is string => m !== null)
++      let order = [config.model, ...config.fallbackModels].filter((m): m is string => m !== null)
++      // Optional model per stage (set in .env.local). Cheap model for the small steps, stronger one for the layout.
++      // The model picked in the chat always wins. Unset means no change.
++      const picked = typeof (body as { model?: unknown } | null)?.model === 'string' && (body as { model: string }).model !== ''
++      const heavy = options?.stage === 'placement' || options?.stage === 'program'
++      const routed = picked ? undefined : (heavy ? process.env.LLM_AGENT_MODEL_PLAN : process.env.LLM_AGENT_MODEL_FAST)?.trim()
++      if (routed) order = [routed, ...order.filter((m) => m !== routed)]
+       const shift = order.length > 0 ? (options?.rotate ?? 0) % order.length : 0
+diff --git a/apps/editor/lib/design-agent.ts b/apps/editor/lib/design-agent.ts
+--- a/apps/editor/lib/design-agent.ts
++++ b/apps/editor/lib/design-agent.ts
+@@ -5,2 +5,3 @@ import { formatLayout, listSkills, loadKnowledge, searchLayouts } from './design
+ import { countFacts, factsLine, statedBedrooms } from './design-brief'
++import { autoFinish, autoSteps } from './design-fast'
+ import type { ChatMessage } from './llm'
+@@ -127,3 +128,3 @@ export function compactState(state: RunState): string {
+   }
+-  lines.push(`Questions to the user used: ${state.asks ?? 0} of ${MAX_ASKS}.`)
++  if (!state.brief) lines.push(`Questions to the user used: ${state.asks ?? 0} of ${MAX_ASKS}.`)
+   if (state.floors === 2) {
+@@ -178,8 +179,8 @@ export function compactState(state: RunState): string {
+   if (rep >= 3 || state.stuck >= 4) {
+-    lines.push('You are stuck. If you cannot fix it yourself, call ask_user now with one short question for the user (for example which room to shrink or drop).')
++    lines.push('You are stuck. Make the simplest change: shrink the room, move it to a free spot, or remove it. The program will finish the drawing with what fits.')
+   }
+-  const recent = state.log.slice(-4)
++  const recent = state.log.slice(-3)
+   if (recent.length) {
+     lines.push('RECENT STEPS:')
+-    for (const e of recent) lines.push(`#${e.n} ${e.action} ${e.ok ? 'OK' : 'REJECTED'}: ${e.result}`)
++    for (const e of recent) lines.push(`#${e.n} ${e.action} ${e.ok ? 'OK' : 'REJECTED'}: ${clip(e.result, 220)}`)
+   }
+@@ -295,3 +296,3 @@ const sigOf = (a: Action): string => `${a.action}:${JSON.stringify((a as { args?
+ /** rotate: shift the model order by this many places, so a repeated failure is tried on another model first. */
+-export type StepOptions = { rotate?: number }
++export type StepOptions = { rotate?: number; stage?: string }
+ 
+@@ -432,3 +433,16 @@ function applyOne(state: RunState, a: Action, why: string): Applied {
+ export async function runStep(input: RunState, llm: StepLlm): Promise<{ state: RunState; entry: LogEntry | null; model: string | null }> {
+-  if (input.status !== 'running') return { state: input, entry: null, model: null }
++  let called = false
++  const r = await runStepCore(input, (...a) => {
++    called = true
++    return llm(...a)
++  })
++  // Count the model requests of the run (for the before/after measurement).
++  return called ? { ...r, state: { ...r.state, calls: (r.state.calls ?? 0) + 1 } } : r
++}
++
++const fastOn = () => process.env.PLANIFY_AGENT_FAST !== '0'
++
++async function runStepCore(raw: RunState, llm: StepLlm): Promise<{ state: RunState; entry: LogEntry | null; model: string | null }> {
++  if (raw.status !== 'running') return { state: raw, entry: null, model: null }
++  const input = fastOn() ? autoSteps(raw) : raw
+   // Sources are preloaded once the brief is set: no model calls spent on reading notes.
+@@ -444,3 +458,3 @@ export async function runStep(input: RunState, llm: StepLlm): Promise<{ state: R
+     return p.ok ? { ok: true } : { ok: false, detail: p.error }
+-  }, { rotate: state.rotate ?? 0 })
++  }, { rotate: state.rotate ?? 0, stage })
+   const add = (entry: LogEntry, patch: Partial<RunState>): RunState => ({
+@@ -482,2 +496,3 @@ export async function runStep(input: RunState, llm: StepLlm): Promise<{ state: R
+   }
++  if (fastOn() && cur.status === 'running') cur = autoFinish(autoSteps(cur))
+   return { state: cur, entry: last, model: res.model }
+diff --git a/apps/editor/lib/design-fast.ts b/apps/editor/lib/design-fast.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-fast.ts
+@@ -0,0 +1,78 @@
++import { countFacts, featureFacts } from './design-brief'
++import { auditOf, executeAction, type LogEntry, type Pair, type RunState, stageOf, unplaced } from './design-state'
++
++// Agent development 47: steps that need no judgment are done by code, so the model is asked fewer times.
++// Everything here is reversible with PLANIFY_AGENT_FAST=0 (checked in design-agent.ts).
++
++const TWO_FLOORS = /\b(two|2)[ -]?(floors?|stor(?:e)?ys?)\b|duplex|\u062f\u0648\u0631\u064a\u0646|\u0637\u0627\u0628\u0642\u064a\u0646/i
++
++const addEntry = (state: RunState, action: string, why: string, ok: boolean, result: string): RunState => {
++  const entry: LogEntry = { n: state.log.length + 1, stage: stageOf(state), action, why, ok, result: result.slice(0, 300) }
++  return { ...state, log: [...state.log, entry] }
++}
++
++/** The brief, read by code from the request and the user's answers. Null when the bedrooms are not stated yet. */
++export function autoBrief(state: RunState): RunState | null {
++  if (stageOf(state) !== 'brief') return null
++  const texts = [state.message, ...(state.qa ?? []).map((x) => x.a)]
++  const counts = countFacts(texts)
++  if (counts.bedrooms === null) return null
++  const feats = featureFacts(texts)
++  const out = executeAction(state, {
++    action: 'set_brief',
++    args: {
++      bedrooms: counts.bedrooms,
++      bathrooms: counts.bathrooms ?? Math.max(2, counts.bedrooms),
++      floors: texts.some((t) => TWO_FLOORS.test(t)) ? 2 : 1,
++      features: feats.wanted,
++      notes: '',
++    },
++  } as never)
++  return out.ok ? addEntry({ ...out.state, log: state.log }, 'set_brief', 'read by code from the request', true, out.result) : null
++}
++
++/** The standard neighbour rules from the room types: kitchen by dining, entrance by majlis, each bedroom by a bath, majlis apart from bedrooms. */
++export function autoPairs(state: RunState): Pair[] {
++  const rooms = state.program ?? []
++  const of = (k: string) => rooms.filter((r) => r.kind === k)
++  const pairs: Pair[] = []
++  const kitchen = of('kitchen')[0]
++  const dining = of('dining')[0] ?? of('living')[0]
++  if (kitchen && dining) pairs.push({ a: kitchen.name, b: dining.name, rule: 'adjacent' })
++  const majlis = of('majlis')[0]
++  const entrance = of('entrance')[0]
++  if (entrance && majlis) pairs.push({ a: entrance.name, b: majlis.name, rule: 'adjacent' })
++  const baths = of('bath')
++  of('bed').forEach((bed, i) => {
++    const bath = baths[i % Math.max(1, baths.length)]
++    if (bath) pairs.push({ a: bed.name, b: bath.name, rule: 'adjacent' })
++    if (majlis) pairs.push({ a: majlis.name, b: bed.name, rule: 'apart' })
++  })
++  return pairs
++}
++
++/** Brief and neighbour rules by code. Loops because the brief unlocks nothing else by itself, the program does. */
++export function autoSteps(input: RunState): RunState {
++  let state = input
++  if (state.status !== 'running') return state
++  const brief = autoBrief(state)
++  if (brief) state = brief
++  if (stageOf(state) === 'adjacency' && state.program) {
++    const pairs = autoPairs(state)
++    state = addEntry({ ...state, pairs }, 'set_adjacency', 'standard rules from the room types', true, `${pairs.length} neighbour rules saved by code.`)
++  }
++  return state
++}
++
++/** Everything placed and the audit is clean: finish now, no model call. A refused finish changes nothing. */
++export function autoFinish(state: RunState): RunState {
++  if (state.status !== 'running' || stageOf(state) !== 'review' || unplaced(state).length > 0) return state
++  const audit = auditOf(state)
++  const capped = (state.auditRounds ?? 0) >= 3 || state.repairRounds >= 3
++  if (!capped && (audit.hard > 0 || audit.soft > 0)) return state
++  const out = executeAction(state, { action: 'finish' } as never)
++  if (out.ok) {
++    return addEntry({ ...out.state, log: state.log }, 'finish', capped ? 'repair limit (3), best version kept' : 'audit clean, finished by code', true, out.result)
++  }
++  return state
++}
+diff --git a/apps/editor/lib/design-state.ts b/apps/editor/lib/design-state.ts
+--- a/apps/editor/lib/design-state.ts
++++ b/apps/editor/lib/design-state.ts
+@@ -92,2 +92,3 @@ export type RunState = {
+   knowledge?: { title: string; text: string }[] // read-only notes the agent loaded (load_skill, search_reference_layouts)
++  calls?: number // model requests used by this run
+   stuck: number // consecutive rejected or failed steps
+@@ -177,6 +178,6 @@ export const ALLOWED: Record<Stage, string[]> = {
+   brief: ['load_skill', 'search_reference_layouts', 'set_brief', 'ask_user'],
+-  program: ['load_skill', 'search_reference_layouts', 'set_program', 'ask_user'],
+-  adjacency: ['load_skill', 'search_reference_layouts', 'set_adjacency', 'ask_user'],
+-  placement: ['search_reference_layouts', 'place_room', 'move_room', 'resize_room', 'remove_room', 'ask_user'],
+-  review: ['check_plan', 'geometry_audit', 'place_room', 'move_room', 'resize_room', 'remove_room', 'finish', 'ask_user'],
++  program: ['load_skill', 'search_reference_layouts', 'set_program'],
++  adjacency: ['load_skill', 'search_reference_layouts', 'set_adjacency'],
++  placement: ['search_reference_layouts', 'place_room', 'move_room', 'resize_room', 'remove_room'],
++  review: ['check_plan', 'geometry_audit', 'place_room', 'move_room', 'resize_room', 'remove_room', 'finish'],
+   done: [],
+@@ -193,4 +194,4 @@ export function allowedFor(state: RunState): string[] {
+   if (stage === 'placement') {
+-    if (state.mode !== 'rooms' && Object.keys(state.placed).length === 0) return ['search_reference_layouts', 'propose_layout', 'ask_user']
+-    return ['search_reference_layouts', ...ROOM_TOOLS, 'geometry_audit', 'ask_user']
++    if (state.mode !== 'rooms' && Object.keys(state.placed).length === 0) return ['search_reference_layouts', 'propose_layout']
++    return ['search_reference_layouts', ...ROOM_TOOLS, 'geometry_audit']
+   }

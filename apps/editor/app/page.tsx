@@ -1,12 +1,23 @@
 import { Settings } from 'lucide-react'
 import Link from 'next/link'
-import { AppHeader, AppShell, ICON_BUTTON, PascalMark } from '@/components/app-shell'
+import { AppHeader, AppShell, ICON_BUTTON } from '@/components/app-shell'
+import { LandingHero } from '@/components/landing-hero'
 import { CreateProjectButton } from '@/components/create-project-button'
 import { SceneCard, type SceneCardData } from '@/components/scene-card'
 import { getSceneOperations } from '@/lib/scene-store-server'
 import { sceneThumbnailUrl } from '@/lib/scene-thumbnails'
 
 export const dynamic = 'force-dynamic'
+
+export const metadata = {
+  title: 'Planify | صمّم مخطط بيتك',
+  description:
+    'صمّم مخطط بيتك ثنائي وثلاثي الأبعاد واسأل سند. Design 2D and 3D floor plans and ask Sanad.',
+}
+
+export const viewport = {
+  themeColor: '#0b0b33',
+}
 
 const dateFormat = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -54,13 +65,9 @@ export default async function HomePage() {
 
       <main className="mx-auto max-w-6xl px-6 py-10">
         {scenes.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-4 py-32 text-center">
-            <PascalMark className="h-10 w-10" />
-            <p className="max-w-xs text-muted-foreground text-sm">
-              Your projects live here. Start one to begin designing.
-            </p>
+          <LandingHero>
             <CreateProjectButton nextNumber={nextNumber} />
-          </div>
+          </LandingHero>
         ) : (
           <>
             <h1 className="mb-6 font-semibold text-lg">Projects</h1>

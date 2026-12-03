@@ -371,13 +371,13 @@ export function MetricControl({
         {isEditing ? (
           <div className="flex items-center">
             {hint && (
-              <span className="mr-1.5 shrink-0 whitespace-nowrap text-[11px] text-muted-foreground/50 tabular-nums">
+              <span className="me-1.5 shrink-0 whitespace-nowrap text-[11px] text-muted-foreground/50 tabular-nums">
                 {hint}
               </span>
             )}
             <input
               autoFocus
-              className="w-full bg-transparent p-0 text-right font-mono text-foreground outline-none selection:bg-primary/30"
+              className="w-full bg-transparent p-0 text-end font-mono text-foreground outline-none selection:bg-primary/30"
               onBlur={handleInputBlur}
               onChange={handleInputChange}
               onKeyDown={handleInputKeyDown}
@@ -403,7 +403,7 @@ export function MetricControl({
             <span className="font-mono tabular-nums tracking-tight">
               {formatDisplayValue(displayValue)}
             </span>
-            {displayUnit && <span className="ml-[1px] text-muted-foreground">{displayUnit}</span>}
+            {displayUnit && <span className="ms-[1px] text-muted-foreground">{displayUnit}</span>}
           </div>
         )}
       </div>

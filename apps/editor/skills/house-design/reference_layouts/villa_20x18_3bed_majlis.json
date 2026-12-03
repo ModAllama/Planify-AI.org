@@ -1,0 +1,153 @@
+{
+ "metadata": {
+  "id": "villa_20x18_3bed_majlis",
+  "label": "EXAMPLE written by the assistant as a starting pattern. Not an approved or engineered design.",
+  "building_type": "villa",
+  "floor": "ground",
+  "plot_dimensions": {
+   "width": 20,
+   "depth": 18
+  },
+  "rooms_area_sqm": 180.0,
+  "bedrooms": 3,
+  "features": [
+   "majlis"
+  ],
+  "design_rationale": "Same pattern at a smaller size: public row north, hall, private row south. Bathrooms sit between bedrooms so one bathroom serves two."
+ },
+ "rooms": [
+  {
+   "name": "Majlis",
+   "type": "majlis",
+   "x": 0,
+   "z": 0,
+   "w": 4.5,
+   "d": 5
+  },
+  {
+   "name": "Entrance",
+   "type": "entrance",
+   "x": 4.5,
+   "z": 0,
+   "w": 1.5,
+   "d": 5
+  },
+  {
+   "name": "Living",
+   "type": "living",
+   "x": 6.0,
+   "z": 0,
+   "w": 3.6,
+   "d": 5
+  },
+  {
+   "name": "Dining",
+   "type": "dining",
+   "x": 9.6,
+   "z": 0,
+   "w": 2.9,
+   "d": 5
+  },
+  {
+   "name": "Kitchen",
+   "type": "kitchen",
+   "x": 12.5,
+   "z": 0,
+   "w": 2.5,
+   "d": 5
+  },
+  {
+   "name": "Hall",
+   "type": "hall",
+   "x": 0,
+   "z": 5,
+   "w": 15.0,
+   "d": 1.5
+  },
+  {
+   "name": "Master",
+   "type": "bed",
+   "x": 0,
+   "z": 6.5,
+   "w": 4.4,
+   "d": 5.5
+  },
+  {
+   "name": "Master Bath",
+   "type": "bath",
+   "x": 4.4,
+   "z": 6.5,
+   "w": 1.5,
+   "d": 5.5
+  },
+  {
+   "name": "Bed 2",
+   "type": "bed",
+   "x": 5.9,
+   "z": 6.5,
+   "w": 3.0,
+   "d": 5.5
+  },
+  {
+   "name": "Bath 2",
+   "type": "bath",
+   "x": 8.9,
+   "z": 6.5,
+   "w": 1.4,
+   "d": 5.5
+  },
+  {
+   "name": "Bed 3",
+   "type": "bed",
+   "x": 10.3,
+   "z": 6.5,
+   "w": 3.3,
+   "d": 5.5
+  },
+  {
+   "name": "Bath 3",
+   "type": "bath",
+   "x": 13.6,
+   "z": 6.5,
+   "w": 1.4,
+   "d": 5.5
+  }
+ ],
+ "adjacency": [
+  {
+   "a": "Entrance",
+   "b": "Majlis",
+   "rule": "adjacent"
+  },
+  {
+   "a": "Kitchen",
+   "b": "Dining",
+   "rule": "adjacent"
+  },
+  {
+   "a": "Living",
+   "b": "Dining",
+   "rule": "adjacent"
+  },
+  {
+   "a": "Master",
+   "b": "Master Bath",
+   "rule": "adjacent"
+  },
+  {
+   "a": "Bed 2",
+   "b": "Bath 2",
+   "rule": "adjacent"
+  },
+  {
+   "a": "Bed 3",
+   "b": "Bath 3",
+   "rule": "adjacent"
+  },
+  {
+   "a": "Majlis",
+   "b": "Master",
+   "rule": "apart"
+  }
+ ]
+}

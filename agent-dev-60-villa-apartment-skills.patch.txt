@@ -1,0 +1,146 @@
+diff --git a/apps/editor/lib/design-skill-apartment.ts b/apps/editor/lib/design-skill-apartment.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-skill-apartment.ts
+@@ -0,0 +1,40 @@
++// Sanad skill: apartment (agent-dev-60). Plain text, edit freely. Sent to the model after load_skill, so keep it short.
++// Do not use backticks or the dollar-brace pair inside the text. Convention and method only, no building-code numbers.
++
++export const APARTMENT_SKILL = `APARTMENT SKILL (Gulf family apartment)
++
++METHOD: coarse to fine, outside in. Finish and check one level before the next.
++1. ZONES (no dimensions). Read the plot with get_site: here the buildable area is the apartment floor. Rows from the entrance side to the far side. Starting point, not a rule: entrance and reception first, living and kitchen in the middle, bedrooms and bathrooms at the far side. Keep wet rooms (kitchen, bathrooms, laundry) together so the pipes share one wall.
++2. ROOMS (no coordinates). Put every room of the brief in a zone with a size class: small, medium or large.
++3. COORDINATES (approximate). A polygon per room inside its zone. Shared walls use identical corner numbers. Fix exactly what the checker names.
++4. DIMENSIONS (exact, 1 cm). Refine, submit, then render_plan. Use go_back once if a level cannot work.
++
++CONVENTIONS (soft guidance, nobody checks them yet)
++- The entrance opens to a small lobby, not straight into a bedroom.
++- Reception or guest seating is near the entrance and away from the bedrooms.
++- The kitchen is next to the dining area, with the laundry or utility close by.
++- Every bedroom has a bathroom close by. The master bedroom is the quietest and has its own bathroom.
++- Bedrooms do not open onto the reception area.
++- A hall is only as wide as needed. Keep most rooms on the outer walls for light and air.
++
++ROOM CARDS (kind: arabic name, where, wants next to, size)
++- entrance: المدخل, entrance side, small.
++- reception: الاستقبال / المجلس, near the entrance, away from bedrooms, large.
++- living: الصالة, middle, near the kitchen, large.
++- dining: غرفة الطعام, next to the kitchen and living, medium.
++- kitchen: المطبخ, middle, wet side, next to the dining area, medium.
++- laundry: الغسيل, next to the kitchen, small.
++- bedroom: غرفة نوم, far side, bathroom close by, medium.
++- master_bedroom: غرفة النوم الرئيسية, far side, own bathroom, large.
++- bathroom: حمام, next to the bedrooms, small.
++- maid_room: غرفة الخادمة, next to the kitchen, small.
++- hall: ممر, middle, only as wide as needed.
++- balcony: شرفة, outer wall, off the living room or a bedroom, small.
++
++ASK THE USER ONLY WHEN THE PLOT OR THE PROGRAM OFFERS A REAL OPTION
++- Only taste or real choices, never filler, never what the user already said. At most 2 questions in the whole design, never the same twice.
++- Real choices: open or closed kitchen, a separate reception, a balcony off the living room or a bedroom.
++- Prefer yes/no or a few choices (mcq), in the language the user writes in. If skipped, decide yourself.
++
++OUTPUT RULES: one tool call per turn. Never invent code numbers.
++`
+diff --git a/apps/editor/lib/design-skill-villa.ts b/apps/editor/lib/design-skill-villa.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-skill-villa.ts
+@@ -0,0 +1,51 @@
++// Sanad skill: villa (agent-dev-60). Plain text, edit freely. It is sent to the model after load_skill, so keep it short:
++// every extra line costs tokens on every request. Do not use backticks or the dollar-brace pair inside the text.
++// This is design CONVENTION and method. It is not the Saudi building code and has no code numbers.
++
++export const VILLA_SKILL = `VILLA SKILL (Saudi / Gulf family villa)
++
++METHOD: coarse to fine, outside in. Finish and check one level before the next.
++1. ZONES (no dimensions). Read the plot with get_site. Cut the buildable area into rows from the street to the back, then zones left to right inside a row. Starting point, not a rule: public row at the street (majlis, guest entrance, guest toilet), family row in the middle (living, dining, kitchen, stairs), private row at the back (bedrooms, bathrooms). Services (kitchen, laundry, maid room, store) share one side so pipes and cooking smells stay together. Give each zone a share that fits what it must hold: a zone with many rooms gets a bigger share.
++2. ROOMS (no coordinates). Put every room of the brief in a zone. Each room gets a size class: small, medium or large. Keep rooms that must touch in the same zone or in neighbouring zones.
++3. COORDINATES (approximate). Draw each room as a polygon inside its zone. Rooms are usually rectangles, but any simple shape is fine when the plot is angled or when it helps. Shared walls must use identical corner numbers. The checker reports overlaps, gaps and sizes; fix exactly what it names and send again.
++4. DIMENSIONS (exact, 1 cm). Refine the numbers, keep shared walls identical, submit, then render_plan. If a level cannot work (a zone is too small for its rooms), use go_back once instead of forcing it.
++
++SAUDI CONVENTIONS (soft guidance: aim for them, the user can edit afterwards, nobody checks them yet)
++- The majlis (men's reception) sits on the street side, close to the main entrance, away from the bedrooms.
++- Guests should reach the majlis and the guest toilet without crossing the family area. A separate guest entrance is a good way to do it when the plot allows.
++- The dining room is reached from the majlis side and from the family side.
++- The family reaches the living room, kitchen, stairs and bedrooms without passing through the guest rooms.
++- The kitchen is next to the dining room. A bigger villa may add a closed prep kitchen beside it.
++- Every bedroom has a bathroom close by. The master bedroom is at the back or on the upper floor, quiet, with its own bathroom and dressing room.
++- The driver room is reached from outside and has its own bathroom. The maid room is next to the kitchen or laundry.
++- Stairs sit near the middle of the plan, off the family hall. On two floors, keep the stairs in the same place on both.
++- Use a hall or corridor only as wide as needed. Rooms that open directly onto each other are fine where it makes sense.
++
++ROOM CARDS (kind: arabic name, where, wants next to, avoids, size)
++- majlis: المجلس, front, near the entrance and the guest toilet, away from bedrooms, large.
++- guest_entrance: مدخل الضيوف, front, leads to the majlis, small.
++- guest_toilet: دورة مياه الضيوف, front, off the guest entrance or the majlis, small.
++- dining: غرفة الطعام, between the majlis side and the family side, next to the kitchen, medium.
++- living: الصالة / المعيشة, middle, near the kitchen and the stairs, large.
++- kitchen: المطبخ, middle or service side, next to the dining room and the laundry, medium.
++- prep_kitchen: مطبخ تحضير, next to the kitchen, small.
++- stairs: الدرج, middle, off the hall, medium.
++- bedroom: غرفة نوم, back, bathroom close by, away from the majlis, medium.
++- master_bedroom: غرفة النوم الرئيسية, back, with bathroom and dressing room, large.
++- bathroom: حمام, next to its bedroom, small.
++- dressing: غرفة ملابس, next to the master bedroom, small.
++- maid_room: غرفة الخادمة, service side, next to the kitchen or laundry, small.
++- driver_room: غرفة السائق, near the outside door, own bathroom, small.
++- laundry: غرفة الغسيل, service side, next to the kitchen, small.
++- store: مخزن, service side, small.
++- hall: ممر / ردهة, middle, only as wide as needed.
++
++ASK THE USER ONLY WHEN THE PLOT OR THE PROGRAM OFFERS A REAL OPTION
++- Ask only about taste or a real choice. Never ask what the user already told you, never ask to fill time. At most 2 such questions in the whole design, never the same question twice.
++- get_site may list options. corner_entrance (the plot has two street sides): offer a separate guest entrance on the second street side. wide_front (a wide street side): offer separate men's and women's majlis.
++- Other real choices: open or closed kitchen, a closed prep kitchen, storage inside the master bedroom, a courtyard.
++- Prefer yes/no or a few choices (mcq). Use the language the user writes in. If the answer is skipped, decide yourself.
++- If the user already gave an answer, apply it and do not ask.
++
++OUTPUT RULES: one tool call per turn. Use only room kinds the brief needs plus the supporting rooms above that the plan really needs (a hall, stairs, a store). Never invent code numbers. Say nothing about the building code unless the user asks.
++`
+diff --git a/apps/editor/lib/design-skills.selftest.ts b/apps/editor/lib/design-skills.selftest.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-skills.selftest.ts
+@@ -0,0 +1,26 @@
++// Self-test for the skill texts. Run: bun run apps/editor/lib/design-skills.selftest.ts
++import { LEVEL_TOOLS, TOOL_SPECS } from './design-tools'
++import { loadSkillText, SKILL_NAMES } from './design-skills'
++
++declare const process: { exit: (code: number) => void }
++let failed = 0
++const check = (name: string, ok: boolean, extra = '') => {
++  if (!ok) failed++
++  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`)
++}
++for (const n of SKILL_NAMES) {
++  const t = loadSkillText(n) ?? ''
++  check(`${n}: loads`, t.length > 500, String(t.length) + ' chars')
++  check(`${n}: short enough for a free model (under 7000 chars)`, t.length < 7000)
++  for (const h of ['METHOD', 'ROOM CARDS', 'ASK THE USER ONLY WHEN', '1. ZONES', '2. ROOMS', '3. COORDINATES', '4. DIMENSIONS']) check(`${n}: has section ${h}`, t.includes(h))
++  check(`${n}: no backticks or template markers`, !t.includes('`') && !t.includes('${'))
++  check(`${n}: no curly quotes or em dashes`, !/[\u2018\u2019\u201c\u201d\u2014]/.test(t))
++  check(`${n}: no ASCII apostrophe inside Arabic text`, !/[\u0600-\u06FF]'|'[\u0600-\u06FF]/.test(t))
++  check(`${n}: no square-metre or building-code numbers`, !/\bm2\b|\b\d+\s?(m|cm|sqm)\b|\bcode\s+\d/i.test(t.replace(/1 cm/g, '')))
++  const tools = [...t.matchAll(/\b(get_site|set_zones|propose_rooms|propose_coordinates|submit_dimensions|render_plan|go_back|ask_user_question|check_geometry|load_skill|finish_intake)\b/g)].map((m) => m[1]!)
++  check(`${n}: every tool it names exists`, tools.every((x) => !!TOOL_SPECS[x] && Object.values(LEVEL_TOOLS).some((l) => l.includes(x))))
++}
++check('unknown skill gives null', loadSkillText('castle') === null)
++check('names are case-insensitive', loadSkillText(' Villa ') !== null)
++console.log(failed ? `${failed} FAILED` : 'ALL PASSED')
++process.exit(failed ? 1 : 0)
+diff --git a/apps/editor/lib/design-skills.ts b/apps/editor/lib/design-skills.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-skills.ts
+@@ -0,0 +1,9 @@
++// Skill loader for the design agent (agent-dev-60): the text the model gets after load_skill.
++import { APARTMENT_SKILL } from './design-skill-apartment'
++import { VILLA_SKILL } from './design-skill-villa'
++
++export const SKILL_NAMES = ['villa', 'apartment'] as const
++const SKILLS: Record<string, string> = { villa: VILLA_SKILL, apartment: APARTMENT_SKILL }
++
++/** plug into the agent as ctx.loadSkill. Unknown names give null, so the tool answers with the list of valid names. */
++export const loadSkillText = (name: string): string | null => SKILLS[name.trim().toLowerCase()] ?? null

@@ -1,10 +1,42 @@
 'use client'
 
-import { usePascalI18n } from '@pascal-app/core'
+import { useLocale, usePascalI18n } from '@pascal-app/core'
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { type ReactNode, useId } from 'react'
 import { triggerSFX } from './../../../lib/sfx-bus'
+import { UploadsMenuEntry } from './uploads-menu-entry'
 import { cn } from './../../../lib/utils'
+
+/** The Sanad icon (same drawing as the chat header): a Planify-style dot-grid arch. */
+function SanadGlyph() {
+  return (
+    <svg aria-hidden="true" fill="none" height="22" viewBox="0 0 24 24" width="22">
+      <circle cx="7.75" cy="3.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
+      <circle cx="12" cy="3.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
+      <circle cx="16.25" cy="3.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
+      <circle cx="3.5" cy="7.75" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
+      <circle cx="7.75" cy="7.75" fill="currentColor" opacity="0.55" r="1.1" />
+      <circle cx="12" cy="7.75" fill="currentColor" opacity="0.55" r="1.1" />
+      <circle cx="16.25" cy="7.75" fill="currentColor" opacity="0.55" r="1.1" />
+      <circle cx="20.5" cy="7.75" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
+      <circle cx="3.5" cy="12" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
+      <circle cx="7.75" cy="12" fill="currentColor" opacity="0.55" r="0.9" />
+      <circle cx="12" cy="12" fill="currentColor" opacity="0.55" r="0.9" />
+      <circle cx="16.25" cy="12" fill="currentColor" opacity="0.55" r="0.9" />
+      <circle cx="20.5" cy="12" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
+      <circle cx="3.5" cy="16.25" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
+      <circle cx="7.75" cy="16.25" fill="currentColor" opacity="0.55" r="0.7" />
+      <circle cx="12" cy="16.25" fill="currentColor" opacity="0.55" r="0.7" />
+      <circle cx="16.25" cy="16.25" fill="currentColor" opacity="0.55" r="0.7" />
+      <circle cx="20.5" cy="16.25" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
+      <circle cx="3.5" cy="20.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
+      <circle cx="7.75" cy="20.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
+      <circle cx="12" cy="20.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
+      <circle cx="16.25" cy="20.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
+      <circle cx="20.5" cy="20.5" fill="var(--sanad-ink, #29a9e1)" r="1.75" />
+    </svg>
+  )
+}
 
 export type SidebarTab = {
   id: string
@@ -103,25 +135,61 @@ export function SideMenu({
   onToggle,
 }: SideMenuProps) {
   const i18n = usePascalI18n()
+  const arabic = useLocale().startsWith('ar')
   const contentId = useId()
   const toggleLabel = menuHidden
     ? i18n._({ id: 'editor.sidebar.sideMenu.showLabel', message: 'Show menu' })
     : i18n._({ id: 'editor.sidebar.sideMenu.hide', message: 'Hide menu' })
   const litTab = tabs.find((t) => t.id === activeTab)?.menuParent ?? activeTab
   const groups: { section?: string; tabs: SidebarTab[] }[] = []
+  // Planify: the assistant (Sanad) sits under the divider, and "My files" stands alone at the bottom of the menu.
+  const sanad = tabs.find((t) => t.id === 'assistant')
   for (const tab of tabs) {
-    if (tab.menuParent) continue
+    if (tab.menuParent || tab.id === 'assistant') continue
     const group = groups.find((g) => g.section === tab.section)
     if (group) group.tabs.push(tab)
     else groups.push({ section: tab.section, tabs: [tab] })
   }
   groups.sort((a, b) => Number(a.section !== undefined) - Number(b.section !== undefined))
 
+    const renderTab = (tab: SidebarTab, labelOverride?: string) => {
+              const showActive = litTab === tab.id && (!collapsed || tab.noPanel === true)
+              return (
+                <button
+                  aria-label={labelOverride ?? tab.label}
+                  aria-pressed={showActive}
+                  className={cn(
+                    'group flex h-9 w-full shrink-0 items-center gap-2 rounded-xl px-1.5 transition-colors duration-200 [&_img]:transition-[opacity,filter] [&_img]:duration-200',
+                    showActive
+                      ? 'bg-sidebar-accent text-foreground shadow-sm [&_img]:opacity-100 [&_img]:grayscale-0'
+                      : 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground [&_img]:opacity-60 [&_img]:grayscale hover:[&_img]:opacity-100 hover:[&_img]:grayscale-0',
+                  )}
+                  key={tab.id}
+                  onClick={() => {
+                    triggerSFX('sfx:menu-click')
+                    onTabClick(tab.id)
+                  }}
+                  onMouseEnter={() => triggerSFX('sfx:menu-hover')}
+                  type="button"
+                >
+                  <span className="flex size-7 shrink-0 items-center justify-center [&_img]:max-h-7 [&_img]:max-w-7">
+                    {tab.id === 'assistant' ? <SanadGlyph /> : (tab.icon ?? tab.label.charAt(0))}
+                  </span>
+                  <span
+                    className={cn('truncate font-medium', tab.id === 'assistant' ? 'text-lg leading-none' : 'text-sm')}
+                    style={tab.id === 'assistant' ? { fontFamily: 'var(--font-sanad, inherit)', color: 'var(--sanad-ink, currentColor)', fontWeight: 700 } : undefined}
+                  >
+                    {labelOverride ?? tab.label}
+                  </span>
+                </button>
+              )
+    }
+
   return (
     <nav
       className={cn(
-        'flex h-full shrink-0 flex-col border-border/50 border-r',
-        menuHidden ? 'w-12' : 'w-44',
+        'flex h-full shrink-0 flex-col border-border/50 border-e',
+        menuHidden ? 'w-12' : 'w-36',
       )}
       data-surface="icon-rail"
     >
@@ -156,37 +224,18 @@ export function SideMenu({
                 {group.section}
               </p>
             ) : null}
-            {group.tabs.map((tab) => {
-              const showActive = litTab === tab.id && (!collapsed || tab.noPanel === true)
-              return (
-                <button
-                  aria-label={tab.label}
-                  aria-pressed={showActive}
-                  className={cn(
-                    'group flex h-9 w-full shrink-0 items-center gap-2 rounded-xl px-1.5 transition-colors duration-200 [&_img]:transition-[opacity,filter] [&_img]:duration-200',
-                    showActive
-                      ? 'bg-sidebar-accent text-foreground shadow-sm [&_img]:opacity-100 [&_img]:grayscale-0'
-                      : 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground [&_img]:opacity-60 [&_img]:grayscale hover:[&_img]:opacity-100 hover:[&_img]:grayscale-0',
-                  )}
-                  key={tab.id}
-                  onClick={() => {
-                    triggerSFX('sfx:menu-click')
-                    onTabClick(tab.id)
-                  }}
-                  onMouseEnter={() => triggerSFX('sfx:menu-hover')}
-                  type="button"
-                >
-                  <span className="flex size-7 shrink-0 items-center justify-center [&_img]:max-h-7 [&_img]:max-w-7">
-                    {tab.icon ?? tab.label.charAt(0)}
-                  </span>
-                  <span className="truncate font-medium text-sm">{tab.label}</span>
-                </button>
-              )
-            })}
+            {group.tabs.map((tab) => renderTab(tab))}
           </div>
         ))}
+        <div aria-hidden className="mx-1 h-px shrink-0 bg-border/50" />
+        {sanad ? renderTab(sanad, arabic ? '\u0633\u0646\u062f' : 'Sanad') : null}
         {footer}
       </div>
+      {!menuHidden ? (
+        <div className="shrink-0 border-border/50 border-t p-2">
+          <UploadsMenuEntry />
+        </div>
+      ) : null}
     </nav>
   )
 }

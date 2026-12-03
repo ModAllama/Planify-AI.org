@@ -1,0 +1,166 @@
+{
+ "metadata": {
+  "id": "villa_20x20_4bed_majlis",
+  "label": "EXAMPLE written by the assistant as a starting pattern. Not an approved or engineered design.",
+  "building_type": "villa",
+  "floor": "ground",
+  "plot_dimensions": {
+   "width": 20,
+   "depth": 20
+  },
+  "rooms_area_sqm": 200.0,
+  "bedrooms": 4,
+  "features": [
+   "majlis"
+  ],
+  "design_rationale": "Guest zone (majlis, entrance) on the street side north row, family rooms next to it. One long hall in the middle reaches every room. Bedrooms on the south row, each beside a bathroom; majlis does not touch any bedroom."
+ },
+ "rooms": [
+  {
+   "name": "Majlis",
+   "type": "majlis",
+   "x": 0,
+   "z": 0,
+   "w": 4.0,
+   "d": 5.5
+  },
+  {
+   "name": "Entrance",
+   "type": "entrance",
+   "x": 4.0,
+   "z": 0,
+   "w": 1.8,
+   "d": 5.5
+  },
+  {
+   "name": "Living",
+   "type": "living",
+   "x": 5.8,
+   "z": 0,
+   "w": 3.6,
+   "d": 5.5
+  },
+  {
+   "name": "Dining",
+   "type": "dining",
+   "x": 9.4,
+   "z": 0,
+   "w": 3.2,
+   "d": 5.5
+  },
+  {
+   "name": "Kitchen",
+   "type": "kitchen",
+   "x": 12.6,
+   "z": 0,
+   "w": 3.4,
+   "d": 5.5
+  },
+  {
+   "name": "Hall",
+   "type": "hall",
+   "x": 0,
+   "z": 5.5,
+   "w": 16.0,
+   "d": 1.5
+  },
+  {
+   "name": "Master",
+   "type": "bed",
+   "x": 0,
+   "z": 7.0,
+   "w": 3.5,
+   "d": 5.5
+  },
+  {
+   "name": "Master Bath",
+   "type": "bath",
+   "x": 3.5,
+   "z": 7.0,
+   "w": 1.5,
+   "d": 5.5
+  },
+  {
+   "name": "Bed 2",
+   "type": "bed",
+   "x": 5.0,
+   "z": 7.0,
+   "w": 3.0,
+   "d": 5.5
+  },
+  {
+   "name": "Bath 2",
+   "type": "bath",
+   "x": 8.0,
+   "z": 7.0,
+   "w": 1.4,
+   "d": 5.5
+  },
+  {
+   "name": "Bed 3",
+   "type": "bed",
+   "x": 9.4,
+   "z": 7.0,
+   "w": 2.6,
+   "d": 5.5
+  },
+  {
+   "name": "Bed 4",
+   "type": "bed",
+   "x": 12.0,
+   "z": 7.0,
+   "w": 2.6,
+   "d": 5.5
+  },
+  {
+   "name": "Bath 3",
+   "type": "bath",
+   "x": 14.6,
+   "z": 7.0,
+   "w": 1.4,
+   "d": 5.5
+  }
+ ],
+ "adjacency": [
+  {
+   "a": "Entrance",
+   "b": "Majlis",
+   "rule": "adjacent"
+  },
+  {
+   "a": "Kitchen",
+   "b": "Dining",
+   "rule": "adjacent"
+  },
+  {
+   "a": "Living",
+   "b": "Dining",
+   "rule": "adjacent"
+  },
+  {
+   "a": "Master",
+   "b": "Master Bath",
+   "rule": "adjacent"
+  },
+  {
+   "a": "Bed 2",
+   "b": "Bath 2",
+   "rule": "adjacent"
+  },
+  {
+   "a": "Bed 3",
+   "b": "Bath 2",
+   "rule": "adjacent"
+  },
+  {
+   "a": "Bed 4",
+   "b": "Bath 3",
+   "rule": "adjacent"
+  },
+  {
+   "a": "Majlis",
+   "b": "Master",
+   "rule": "apart"
+  }
+ ]
+}

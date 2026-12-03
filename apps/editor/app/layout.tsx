@@ -1,11 +1,11 @@
 import { registerBundledLocales } from '@pascal-app/editor/locales'
 import { Agentation } from 'agentation'
 import { GeistPixelSquare } from 'geist/font/pixel'
-import { Barlow } from 'next/font/google'
+import { Barlow, Noto_Sans_Arabic } from 'next/font/google'
 import localFont from 'next/font/local'
 import { headers } from 'next/headers'
 import { registerDevLocales } from '@/lib/dev-locales'
-import { PASCAL_LOCALE_HEADER, resolveUiLocale } from '@/lib/ui-locale'
+import { PASCAL_LOCALE_HEADER, resolveUiLocale, uiDirection } from '@/lib/ui-locale'
 import { ClientBootstrap } from './client-bootstrap'
 import './globals.css'
 
@@ -21,12 +21,22 @@ const geistMono = localFont({
   variable: '--font-geist-mono',
 })
 
-const barlow = Barlow({
+const barlowLatin = Barlow({
   subsets: ['latin'],
   weight: ['400', '500', '600', '700'],
   variable: '--font-barlow',
   display: 'swap',
 })
+
+const notoArabic = Noto_Sans_Arabic({
+  subsets: ['arabic'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-arabic',
+  display: 'swap',
+})
+
+// Same name as before, so the <html> className line stays untouched.
+const barlow = { variable: `${barlowLatin.variable} ${notoArabic.variable}` }
 
 export default async function RootLayout({
   children,
@@ -40,6 +50,7 @@ export default async function RootLayout({
   return (
     <html
       className={`${geistSans.variable} ${geistMono.variable} ${GeistPixelSquare.variable} ${barlow.variable}`}
+      dir={uiDirection(locale)}
       lang={locale}
     >
       <body className="font-sans">

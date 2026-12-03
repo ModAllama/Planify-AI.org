@@ -464,7 +464,7 @@ function FloorSettingsSection() {
               <div className="flex items-center gap-1" key={level.id}>
                 <button
                   className={cn(
-                    'flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors',
+                    'flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1.5 text-start text-sm transition-colors',
                     isSelected
                       ? 'bg-accent text-foreground'
                       : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
@@ -474,7 +474,7 @@ function FloorSettingsSection() {
                 >
                   <Layers className="size-3.5 shrink-0" />
                   <span className="truncate">{getLevelDisplayName(level)}</span>
-                  <span className="ml-auto shrink-0 text-muted-foreground text-xs">
+                  <span className="ms-auto shrink-0 text-muted-foreground text-xs">
                     {level.level === 0 ? '0' : level.level > 0 ? `+${level.level}` : level.level}
                   </span>
                 </button>

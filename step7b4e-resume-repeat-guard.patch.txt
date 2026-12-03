@@ -1,0 +1,573 @@
+diff --git a/apps/editor/app/api/agent/design/route.ts b/apps/editor/app/api/agent/design/route.ts
+index 1206ac7..69df548 100644
+--- a/apps/editor/app/api/agent/design/route.ts
++++ b/apps/editor/app/api/agent/design/route.ts
+@@ -43,8 +43,14 @@ export async function POST(request: Request) {
+             .filter((m, i, all) => m !== '' && m !== agentModel && all.indexOf(m) === i),
+         }
+       : base
+-    const llm: StepLlm = async (messages, accept) => {
+-      const res = await chatWithFallback(config, messages, {
++    const llm: StepLlm = async (messages, accept, options) => {
++      // Shift the model order when asked (repeated rejection or no answer), so another model goes first.
++      const order = [config.model, ...config.fallbackModels].filter((m): m is string => m !== null)
++      const shift = order.length > 0 ? (options?.rotate ?? 0) % order.length : 0
++      const rotated = [...order.slice(shift), ...order.slice(0, shift)]
++      const useConfig = shift > 0 ? { ...config, model: rotated[0] ?? config.model, fallbackModels: rotated.slice(1) } : config
++      const res = await chatWithFallback(useConfig, messages, {
++        retryBusy: true,
+         maxTokens: Number(process.env.LLM_STEP_MAX_TOKENS) || 700,
+         timeoutMs: Number(process.env.LLM_STEP_TIMEOUT_MS) || 25_000,
+         totalMs: Number(process.env.LLM_STEP_TOTAL_MS) || 50_000,
+@@ -52,7 +58,13 @@ export async function POST(request: Request) {
+         extraBody: { temperature: 0.2 },
+         accept,
+       })
+-      return res.ok ? { ok: true, reply: res.reply, model: res.model } : { ok: false, error: res.error }
++      if (res.ok) return { ok: true, reply: res.reply, model: res.model }
++      // Say WHY each model failed (rate limit, empty reply, not JSON), so the step log is useful.
++      const why = res.attempts
++        .slice(-6)
++        .map((a) => `${a.model}: ${a.status ?? '-'} ${a.reason}${a.detail ? ` (${String(a.detail).slice(0, 60)})` : ''}`)
++        .join(' | ')
++      return { ok: false, error: why ? `${res.error}. ${why}` : res.error }
+     }
+     const r = await handleDesignStep(store, body, llm)
+     return Response.json(r.body, { status: r.status, headers: NO_STORE })
+diff --git a/apps/editor/components/assistant-panel.tsx b/apps/editor/components/assistant-panel.tsx
+index 2a263f2..6921a3d 100644
+--- a/apps/editor/components/assistant-panel.tsx
++++ b/apps/editor/components/assistant-panel.tsx
+@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
+ import { extractPlan, type Plan, validatePlan } from '@/lib/agent-plan'
+ import { type ApplyHandle, applyPlan, previewFit, siteBounds, undoPlan } from '@/lib/apply-plan'
+ import { looksLikeLayoutRequest } from '@/lib/design-brief'
+-import type { LogEntry, RunState } from '@/lib/design-state'
++import { type LogEntry, type RunState, resumeRun } from '@/lib/design-state'
+ import { checkDesign, type Violation } from '@/lib/design-rules'
+ 
+ type Msg = {
+@@ -81,8 +81,29 @@ export function AssistantPanel() {
+   const [waited, setWaited] = useState(0)
+   const [run, setRun] = useState<{ log: LogEntry[]; note: string | null } | null>(null)
+   const stopRef = useRef(false)
+-  const lastFail = useRef<{ note: string; log: LogEntry[] } | null>(null)
+-  const [designFail, setDesignFail] = useState<{ note: string; log: LogEntry[]; newConversation: boolean } | null>(null)
++  const lastFail = useRef<{ note: string; log: LogEntry[]; canResume: boolean } | null>(null)
++  const [designFail, setDesignFail] = useState<{ note: string; log: LogEntry[]; newConversation: boolean; canResume: boolean } | null>(null)
++  const saveKey = (pid: string) => `pascal-design-run:${pid}`
++  const readSaved = (pid: string): { state: RunState; message: string; userText: string; newConversation: boolean } | null => {
++    try {
++      const raw = window.localStorage.getItem(saveKey(pid))
++      if (!raw) return null
++      const v = JSON.parse(raw)
++      return v?.state && Array.isArray(v.state.log) && typeof v.message === 'string' ? v : null
++    } catch {
++      return null
++    }
++  }
++  const writeSaved = (pid: string, v: unknown) => {
++    try {
++      window.localStorage.setItem(saveKey(pid), JSON.stringify(v))
++    } catch {}
++  }
++  const clearSaved = (pid: string) => {
++    try {
++      window.localStorage.removeItem(saveKey(pid))
++    } catch {}
++  }
+   const [error, setError] = useState<string | null>(null)
+   const [attempts, setAttempts] = useState<Attempt[]>([])
+   const endRef = useRef<HTMLDivElement>(null)
+@@ -111,6 +132,16 @@ export function AssistantPanel() {
+     const pid = projectIdFromPath()
+     setProjectId(pid)
+     if (pid) void load(pid)
++    // A design that stopped or failed earlier is kept in this browser: offer to continue it.
++    const saved = pid ? readSaved(pid) : null
++    if (saved && saved.state.status !== 'done' && saved.state.status !== 'asked') {
++      setDesignFail({
++        note: `An unfinished design is saved (${saved.state.log.length} steps, ${Object.keys(saved.state.placed).length} rooms placed). Press Continue to carry on from there.`,
++        log: saved.state.log,
++        newConversation: saved.newConversation,
++        canResume: true,
++      })
++    }
+   }, [load])
+ 
+   useEffect(() => {
+@@ -132,6 +163,7 @@ export function AssistantPanel() {
+     message: string,
+     userText: string,
+     newConversation: boolean,
++    resume?: RunState,
+   ): Promise<'saved' | 'stopped' | 'failed'> => {
+     stopRef.current = false
+     const post = async (body: Record<string, unknown>) => {
+@@ -148,40 +180,59 @@ export function AssistantPanel() {
+       if (!res.ok) throw new Error(String(res.status))
+       return (await res.json()) as { state: RunState; conversationId?: string }
+     }
++    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
++    let state: RunState | null = null
++    const keep = () => {
++      if (state && projectId) writeSaved(projectId, { state, message, userText, newConversation })
++    }
+     try {
+-      const lot = siteBounds()
+-      let state = (
+-        await post({
+-          op: 'start',
+-          message,
+-          locale,
+-          ...(lot ? { lot: { width: lot.maxX - lot.minX, depth: lot.maxZ - lot.minZ } } : {}),
+-        })
+-      ).state
+-      setRun({ log: [], note: null })
++      if (resume) {
++        // Continue: same state and step log, nothing reset. The server keeps nothing, so the saved state is the memory.
++        state = resumeRun(resume)
++      } else {
++        const lot = siteBounds()
++        state = (
++          await post({
++            op: 'start',
++            message,
++            locale,
++            ...(lot ? { lot: { width: lot.maxX - lot.minX, depth: lot.maxZ - lot.minZ } } : {}),
++          })
++        ).state
++      }
++      keep()
++      setRun({ log: state.log, note: null })
+       let savedId: string | undefined
+       while (state.status === 'running') {
+         if (stopRef.current) {
+-          setRun({ log: state.log, note: locale.startsWith('ar') ? '\u062a\u0645 \u0627\u0644\u0625\u064a\u0642\u0627\u0641' : 'Stopped' })
++          lastFail.current = { note: locale.startsWith('ar') ? '\u062a\u0645 \u0627\u0644\u0625\u064a\u0642\u0627\u0641. \u0627\u0644\u062a\u0642\u062f\u0645 \u0645\u062d\u0641\u0648\u0638.' : 'Stopped. Your progress is saved.', log: state.log, canResume: true }
+           return 'stopped'
+         }
+         const data = await post({ op: 'step', state, userText })
+         state = data.state
+         savedId = data.conversationId ?? savedId
++        keep()
+         setRun({ log: state.log, note: null })
++        // Be gentle with free models: a short pause between steps, a longer one after "no model answered".
++        const lastEntry = state.log[state.log.length - 1]
++        if (state.status === 'running') {
++          await sleep(lastEntry && !lastEntry.ok && lastEntry.result.startsWith('No model answered') ? Math.min(15_000, 3000 * Math.max(1, state.stuck)) : 400)
++        }
+       }
+       if (state.status === 'done' || state.status === 'asked') {
++        if (projectId) clearSaved(projectId)
+         setRun(null)
+         await load(projectId as string, savedId ?? conv?.id)
+         return 'saved'
+       }
+-      lastFail.current = { note: state.failure ?? 'The design agent stopped', log: state.log }
++      lastFail.current = { note: state.failure ?? 'The design agent stopped', log: state.log, canResume: true }
+       return 'failed'
+     } catch (cause) {
+       const code = cause instanceof Error ? cause.message : ''
+       lastFail.current = {
+-        note: `The design agent is not available (${code || 'network error'}). Check that the dev server is running and the model settings in .env are right.`,
+-        log: [],
++        note: `The design agent is not available (${code || 'network error'}). Check that the dev server is running and the model settings in .env are right.${state ? ' Your progress is saved: press Continue.' : ''}`,
++        log: (state as RunState | null)?.log ?? [],
++        canResume: state !== null,
+       }
+       return 'failed'
+     }
+@@ -206,10 +257,10 @@ export function AssistantPanel() {
+           setDraft('')
+           return
+         }
+-        if (outcome === 'stopped') return
+-        // A failed design run is shown with its reason and a Retry button. It never falls back to the
+-        // plain chat: that path answered with a model's raw reasoning instead of a plan.
+-        setDesignFail({ ...(lastFail.current ?? { note: 'The design agent stopped', log: [] }), newConversation })
++        // A stopped or failed design run is shown with its reason, a Continue button (resumes from the
++        // saved state) and a Start over button. It never falls back to the plain chat: that path
++        // answered with a model's raw reasoning instead of a plan.
++        setDesignFail({ ...(lastFail.current ?? { note: 'The design agent stopped', log: [], canResume: false }), newConversation })
+         return
+       }
+       const res = await fetch('/api/agent/chat', {
+@@ -237,6 +288,30 @@ export function AssistantPanel() {
+     }
+   }
+ 
++  /** Resume the saved design run from where it stopped. No reset, same step log. */
++  const continueDesign = async () => {
++    if (!projectId || busy) return
++    const saved = readSaved(projectId)
++    if (!saved) {
++      setDesignFail(null)
++      return
++    }
++    setBusy(true)
++    setError(null)
++    setDesignFail(null)
++    try {
++      const outcome = await runDesign(saved.message, saved.userText, saved.newConversation, saved.state)
++      if (outcome === 'saved') {
++        setDraft('')
++        return
++      }
++      setDesignFail({ ...(lastFail.current ?? { note: 'The design agent stopped', log: saved.state.log, canResume: true }), newConversation: saved.newConversation })
++    } finally {
++      setBusy(false)
++      setRun(null)
++    }
++  }
++
+   const startNew = () => {
+     setConv(null)
+     setMessages([])
+@@ -348,12 +423,24 @@ export function AssistantPanel() {
+                 </li>
+               ))}
+             </ul>
++            {designFail.canResume ? (
++              <button
++                className="mt-2 me-2 rounded border border-border bg-accent px-2 py-0.5 hover:bg-accent"
++                onClick={() => void continueDesign()}
++                type="button"
++              >
++                {locale.startsWith('ar') ? '\u0645\u062a\u0627\u0628\u0639\u0629 \u0645\u0646 \u062d\u064a\u062b \u062a\u0648\u0642\u0641' : 'Continue'}
++              </button>
++            ) : null}
+             <button
+               className="mt-2 rounded border border-border px-2 py-0.5 hover:bg-accent"
+-              onClick={() => void send(designFail.newConversation)}
++              onClick={() => {
++                if (projectId) clearSaved(projectId)
++                void send(designFail.newConversation)
++              }}
+               type="button"
+             >
+-              {locale.startsWith('ar') ? '\u0625\u0639\u0627\u062f\u0629 \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629' : 'Retry'}
++              {locale.startsWith('ar') ? '\u0627\u0628\u062f\u0623 \u0645\u0646 \u0627\u0644\u0628\u062f\u0627\u064a\u0629' : 'Start over'}
+             </button>
+           </div>
+         ) : null}
+diff --git a/apps/editor/lib/design-agent.ts b/apps/editor/lib/design-agent.ts
+index 4beb369..cc78316 100644
+--- a/apps/editor/lib/design-agent.ts
++++ b/apps/editor/lib/design-agent.ts
+@@ -111,6 +111,10 @@ export function compactState(state: RunState): string {
+   const left = unplaced(state)
+   if (state.program) lines.push(`Repair rounds used: ${state.repairRounds} of 2.`)
+   if (state.program && left.length) lines.push(`Still to place: ${left.join(', ')}`)
++  const rep = repeatedRejects(state)
++  if (rep >= 2) {
++    lines.push(`WARNING: your last ${rep} calls were the same rejected call. Do NOT send it again. Use the nearest free spot from the rejection, or change the size, or place a different room first.`)
++  }
+   const recent = state.log.slice(-4)
+   if (recent.length) {
+     lines.push('RECENT STEPS:')
+@@ -173,11 +177,31 @@ export function parseAction(reply: string): ParsedAction {
+   return { ok: true, action: parsed.data, why: typeof why === 'string' ? why.slice(0, 120) : '' }
+ }
+ 
++/** How many of the latest log entries are the same rejected call (same tool, same args). */
++export function repeatedRejects(state: RunState): number {
++  const last = state.log[state.log.length - 1]
++  if (!last || last.ok || !last.sig) return 0
++  let n = 0
++  for (let i = state.log.length - 1; i >= 0; i--) {
++    const e = state.log[i]!
++    if (e.ok || e.sig !== last.sig) break
++    n++
++  }
++  return n
++}
++
++const sigOf = (a: Action): string => `${a.action}:${JSON.stringify((a as { args?: unknown }).args ?? {})}`
++
++/** rotate: shift the model order by this many places, so a repeated failure is tried on another model first. */
++export type StepOptions = { rotate?: number }
++
+ export type StepLlm = (
+   messages: ChatMessage[],
+   accept: (reply: string) => { ok: true } | { ok: false; detail: string },
++  options?: StepOptions,
+ ) => Promise<{ ok: true; reply: string; model: string } | { ok: false; error: string }>
+ 
++export const NO_MODEL_LIMIT = 5
+ const clip = (s: string, n = 320) => (s.length > n ? `${s.slice(0, n)}...` : s)
+ 
+ /** Runs one step: one short model call, then the tool it chose. Never throws. */
+@@ -192,17 +216,18 @@ export async function runStep(state: RunState, llm: StepLlm): Promise<{ state: R
+   const res = await llm(buildMessages(state, skill), (reply) => {
+     const p = parseAction(reply)
+     return p.ok ? { ok: true } : { ok: false, detail: p.error }
+-  })
++  }, { rotate: state.rotate ?? 0 })
+   const add = (entry: LogEntry, patch: Partial<RunState>): RunState => ({
+     ...state,
+     ...patch,
+     log: [...state.log, entry],
+   })
+   if (!res.ok) {
+-    const entry: LogEntry = { n, stage, action: '-', why: '', ok: false, result: `No model answered: ${clip(res.error, 120)}` }
++    const entry: LogEntry = { n, stage, action: '-', why: '', ok: false, result: `No model answered: ${clip(res.error, 300)}` }
+     const stuck = state.stuck + 1
++    const rotate = (state.rotate ?? 0) + 1
+     return {
+-      state: add(entry, stuck >= 3 ? { stuck, status: 'failed', failure: 'No model answered 3 times in a row' } : { stuck }),
++      state: add(entry, stuck >= NO_MODEL_LIMIT ? { stuck, rotate, status: 'failed', failure: `No model answered ${NO_MODEL_LIMIT} times in a row. Your progress is saved: press Continue.` } : { stuck, rotate }),
+       entry,
+       model: null,
+     }
+@@ -211,7 +236,7 @@ export async function runStep(state: RunState, llm: StepLlm): Promise<{ state: R
+   if (!parsed.ok) {
+     const entry: LogEntry = { n, stage, action: '-', why: '', ok: false, result: `Bad reply: ${parsed.error}` }
+     const stuck = state.stuck + 1
+-    return { state: add(entry, stuck >= 5 ? { stuck, status: 'failed', failure: 'Too many rejected steps in a row' } : { stuck }), entry, model: res.model }
++    return { state: add(entry, stuck >= 5 ? { stuck, status: 'failed', failure: 'Too many unreadable replies in a row' } : { stuck }), entry, model: res.model }
+   }
+   const a = parsed.action
+   if (a.action === 'load_skill' || a.action === 'search_reference_layouts') {
+@@ -257,15 +282,18 @@ export async function runStep(state: RunState, llm: StepLlm): Promise<{ state: R
+     }
+   }
+   const outcome = executeAction(state, parsed.action)
+-  const entry: LogEntry = { n, stage, action: parsed.action.action, why: parsed.why, ok: outcome.ok, result: clip(outcome.result) }
++  const entry: LogEntry = { n, stage, action: parsed.action.action, why: parsed.why, ok: outcome.ok, result: clip(outcome.result, 420), sig: sigOf(parsed.action) }
+   const stuck = outcome.ok ? 0 : state.stuck + 1
+-  const failed = stuck >= 5
++  const failed = stuck >= 7
++  // The same rejected call twice in a row: shift the model order so another model answers next.
++  const repeated = !outcome.ok && repeatedRejects({ ...state, log: [...state.log, entry] }) >= 2
+   return {
+     state: {
+       ...outcome.state,
+       stuck,
++      ...(repeated ? { rotate: (state.rotate ?? 0) + 1 } : {}),
+       log: [...state.log, entry],
+-      ...(failed ? { status: 'failed' as const, failure: 'Too many rejected steps in a row' } : {}),
++      ...(failed ? { status: 'failed' as const, failure: 'Too many rejected steps in a row. Your progress is saved: press Continue.' } : {}),
+     },
+     entry,
+     model: res.model,
+diff --git a/apps/editor/lib/design-state.ts b/apps/editor/lib/design-state.ts
+index de32719..f04c709 100644
+--- a/apps/editor/lib/design-state.ts
++++ b/apps/editor/lib/design-state.ts
+@@ -13,7 +13,8 @@ import { checkDesign, type Kind, MIN_SHARED, sharedWall } from './design-rules'
+ 
+ export const MAX_STEPS = 40
+ export const MAX_STEPS_TWO_FLOORS = 75
+-export const maxSteps = (state: { floors?: number }) => (state.floors === 2 ? MAX_STEPS_TWO_FLOORS : MAX_STEPS)
++export const RESUME_BONUS = 20
++export const maxSteps = (state: { floors?: number; bonus?: number }) => (state.floors === 2 ? MAX_STEPS_TWO_FLOORS : MAX_STEPS) + (state.bonus ?? 0)
+ export const MARGIN = 1.5 // m kept free inside the lot
+ export const MAX_COVERAGE = 0.55 // total room area / lot area (walls and hall space need the rest)
+ const GRID = 0.05
+@@ -58,7 +59,7 @@ export type Pair = { a: string; b: string; rule: 'adjacent' | 'apart' }
+ export type Placed = { x: number; z: number; w: number; d: number }
+ export type Brief = { bedrooms: number; bathrooms: number; features: string[]; notes: string; floors?: number }
+ export type FloorDone = { program: ProgramRoom[]; placed: Record<string, Placed>; plan: Plan; score: number }
+-export type LogEntry = { n: number; stage: Stage; action: string; why: string; ok: boolean; result: string }
++export type LogEntry = { n: number; stage: Stage; action: string; why: string; ok: boolean; result: string; sig?: string }
+ 
+ export type RunState = {
+   runId: string
+@@ -75,6 +76,8 @@ export type RunState = {
+   repairRounds: number
+   lastCheck: { score: number; issues: string[] } | null
+   log: LogEntry[]
++  bonus?: number // extra steps granted by each resume
++  rotate?: number // how many times the model order was shifted after a repeated rejection or no answer
+   floors?: 1 | 2 // set by set_brief
+   floor?: 0 | 1 // 0 = ground (default), 1 = upper
+   ground?: FloorDone // the finished ground floor while the upper floor is designed
+@@ -310,6 +313,55 @@ function resolvePosition(
+   return { ok: true, x: snap(x), z: snap(zz) }
+ }
+ 
++/** Continue a stopped or failed run from its saved state: nothing is reset, the log stays, 20 more steps. */
++export function resumeRun(state: RunState): RunState {
++  if (state.status === 'done' || state.status === 'asked') return state
++  return { ...state, status: 'running', failure: null, stuck: 0, bonus: (state.bonus ?? 0) + RESUME_BONUS }
++}
++
++const SPOT_STEP = 0.25
++
++/**
++ * The nearest place where a w x d room fits: inside the allowed box, overlapping nothing. Ties go to
++ * the spot that touches the rooms it wants as neighbours. This only reports a fact; the agent decides.
++ */
++export function suggestSpot(state: RunState, who: ProgramRoom, size: { w: number; d: number }, near: { x: number; z: number }): { x: number; z: number } | null {
++  const b = boxOf(state)
++  const others = Object.entries(state.placed).filter(([n]) => n !== who.name)
++  const wantAdj: string[] = []
++  const wantApart: string[] = []
++  for (const p of state.pairs ?? []) {
++    if (p.a !== who.name && p.b !== who.name) continue
++    const other = p.a === who.name ? p.b : p.a
++    if (state.placed[other]) (p.rule === 'adjacent' ? wantAdj : wantApart).push(other)
++  }
++  let best: { x: number; z: number; cost: number } | null = null
++  for (let x = b.x0; x + size.w <= b.x1 + EPS; x += SPOT_STEP) {
++    for (let zz = b.z0; zz + size.d <= b.z1 + EPS; zz += SPOT_STEP) {
++      const rect = { x, z: zz, w: size.w, d: size.d }
++      if (others.some(([, p]) => overlaps(rect, p))) continue
++      let cost = Math.hypot(x - near.x, zz - near.z)
++      for (const name of wantAdj) {
++        const p = state.placed[name]
++        if (p && sharedWall(rectPoly(rect), rectPoly(p)) < MIN_SHARED) cost += 3
++      }
++      for (const name of wantApart) {
++        const p = state.placed[name]
++        if (p && sharedWall(rectPoly(rect), rectPoly(p)) >= MIN_SHARED) cost += 3
++      }
++      if (!best || cost < best.cost) best = { x: snap(x), z: snap(zz), cost }
++    }
++  }
++  return best ? { x: best.x, z: best.z } : null
++}
++
++function spotHint(state: RunState, who: ProgramRoom, rect: Placed): string {
++  const spot = suggestSpot(state, who, rect, rect)
++  return spot
++    ? ` Nearest free spot for ${fmt(rect.w)} x ${fmt(rect.d)}: x=${fmt(spot.x)} z=${fmt(spot.z)} (use it, or pick another spot or size).`
++    : ` There is no free spot for ${fmt(rect.w)} x ${fmt(rect.d)} in the allowed box: shrink it or move other rooms.`
++}
++
+ type Outcome = { state: RunState; ok: boolean; result: string }
+ 
+ const reject = (state: RunState, result: string): Outcome => ({ state, ok: false, result })
+@@ -322,12 +374,12 @@ function put(state: RunState, who: ProgramRoom, rect: Placed, verb: string): Out
+   if (rect.x < b.x0 - EPS || rect.z < b.z0 - EPS || rect.x + rect.w > b.x1 + EPS || rect.z + rect.d > b.z1 + EPS) {
+     return reject(
+       state,
+-      `${who.name} at ${box(rect)} is outside the allowed box (x ${fmt(b.x0)}..${fmt(b.x1)}, z ${fmt(b.z0)}..${fmt(b.z1)}). Move or shrink it.`,
++      `${who.name} at ${box(rect)} is outside the allowed box (x ${fmt(b.x0)}..${fmt(b.x1)}, z ${fmt(b.z0)}..${fmt(b.z1)}). Move or shrink it.${spotHint(state, who, rect)}`,
+     )
+   }
+   for (const [other, p] of Object.entries(state.placed)) {
+     if (other !== who.name && overlaps(rect, p)) {
+-      return reject(state, `${who.name} at ${box(rect)} overlaps ${other} (${box(p)}). Nothing changed.`)
++      return reject(state, `${who.name} at ${box(rect)} overlaps ${other} (${box(p)}). Nothing changed.${spotHint(state, who, rect)}`)
+     }
+   }
+   const next: RunState = { ...state, placed: { ...state.placed, [who.name]: rect }, dirty: true }
+diff --git a/apps/editor/lib/design.test.ts b/apps/editor/lib/design.test.ts
+index aeb0ad9..abeefbf 100644
+--- a/apps/editor/lib/design.test.ts
++++ b/apps/editor/lib/design.test.ts
+@@ -1,11 +1,11 @@
+ import { describe, expect, test } from 'bun:test'
+ import { finalText, handleDesignStart, handleDesignStep } from './agent-design'
+ import { fitPlanToLot, validatePlan } from './agent-plan'
+-import { buildMessages, compactState, loadSkill, parseAction, runStep, skillSection, type StepLlm } from './design-agent'
++import { buildMessages, compactState, loadSkill, NO_MODEL_LIMIT, repeatedRejects, parseAction, runStep, skillSection, type StepLlm } from './design-agent'
+ import { loadLayouts, loadKnowledge, searchLayouts } from './design-knowledge'
+ import { latinDigits, looksLikeLayoutRequest, lotFromText } from './design-brief'
+ import { checkDesign, kindOf, sharedWall } from './design-rules'
+-import { type Action, executeAction, newRun, type RunState, stageOf, toPlan } from './design-state'
++import { type Action, executeAction, maxSteps, newRun, RESUME_BONUS, resumeRun, type RunState, stageOf, suggestSpot, toPlan } from './design-state'
+ 
+ const sq = (x: number, z: number, w: number, d: number) => [
+   [x, z],
+@@ -181,15 +181,16 @@ describe('agent loop', () => {
+     r = await runStep(s, llm)
+     expect(r.entry?.ok).toBe(false)
+     s = r.state
+-    for (let k = 0; k < 5 && s.status === 'running'; k++) s = (await runStep(s, llm)).state
++    for (let k = 0; k < 8 && s.status === 'running'; k++) s = (await runStep(s, llm)).state
+     expect(s.status).toBe('failed')
+   })
+ 
+   test('runStep: no model answering fails after 3 tries and never throws', async () => {
+     const llm: StepLlm = async () => ({ ok: false, error: 'down' })
+     let s = fresh()
+-    for (let k = 0; k < 3; k++) s = (await runStep(s, llm)).state
++    for (let k = 0; k < NO_MODEL_LIMIT; k++) s = (await runStep(s, llm)).state
+     expect(s.status).toBe('failed')
++    expect(s.rotate).toBe(NO_MODEL_LIMIT)
+   })
+ })
+ 
+@@ -449,3 +450,66 @@ describe('two floors with a stair (7B4d)', () => {
+     expect(looksLikeLayoutRequest('two floors please')).toBe(true)
+   })
+ })
++
++describe('resume, repeated rejections, no-reply (7B4e)', () => {
++  const placeHall = (s: RunState) => act(s, { action: 'place_room', args: { name: 'Hall', w: 12, d: 1.5, x: 0, z: 5.5 } }).state
++
++  test('a rejected overlap names the nearest free spot, and that spot works', () => {
++    let s = placeHall(upToPlacement())
++    const bad = act(s, { action: 'place_room', args: { name: 'Bath 1', w: 1.5, d: 2, x: 4.5, z: 5.5 } })
++    expect(bad.ok).toBe(false)
++    const m = bad.result.match(/Nearest free spot for 1\.5 x 2: x=([\d.]+) z=([\d.]+)/)
++    if (!m) throw new Error(bad.result)
++    const ok = act(s, { action: 'place_room', args: { name: 'Bath 1', w: 1.5, d: 2, x: Number(m[1]), z: Number(m[2]) } })
++    expect(ok.ok).toBe(true)
++    expect(suggestSpot(s, { name: 'Bath 1', kind: 'bath', target: 6 }, { w: 1.5, d: 2 }, { x: 4.5, z: 5.5 })).toEqual({ x: Number(m[1]), z: Number(m[2]) })
++    // outside the box also gets a spot
++    const out = act(s, { action: 'place_room', args: { name: 'Bath 1', w: 1.5, d: 2, x: 40, z: 5.5 } })
++    expect(out.result.includes('Nearest free spot')).toBe(true)
++  })
++
++  test('the same rejected call twice: warning in the prompt and the model order is shifted', async () => {
++    let s = placeHall(upToPlacement())
++    const calls: { rotate: number | undefined; text: string }[] = []
++    const llm: StepLlm = async (m, _a, o) => {
++      calls.push({ rotate: o?.rotate, text: m.map((x) => x.content).join('\n') })
++      return { ok: true, reply: '{"why":"again","action":"place_room","args":{"name":"Bath 1","w":1.5,"d":2,"x":4.5,"z":5.5}}', model: 'm' }
++    }
++    for (let k = 0; k < 3; k++) s = (await runStep(s, llm)).state
++    expect(repeatedRejects(s)).toBe(3)
++    expect(calls[0]!.rotate).toBe(0)
++    expect(calls[2]!.rotate).toBe(1) // shifted after the 2nd identical rejection
++    expect(calls[2]!.text.includes('WARNING')).toBe(true)
++    expect(calls[0]!.text.includes('WARNING')).toBe(false)
++  })
++
++  test('resume keeps the state and the step log and grants more steps', async () => {
++    let s = placeHall(upToPlacement())
++    const llm: StepLlm = async () => ({ ok: false, error: 'No model produced a reply. gpt: 429 rate_limited' })
++    for (let k = 0; k < NO_MODEL_LIMIT; k++) s = (await runStep(s, llm)).state
++    expect(s.status).toBe('failed')
++    expect(s.log[s.log.length - 1]!.result.includes('429 rate_limited')).toBe(true)
++    const before = { log: s.log.length, placed: Object.keys(s.placed).length, max: maxSteps(s) }
++    const r = resumeRun(s)
++    expect(r.status).toBe('running')
++    expect(r.failure).toBeNull()
++    expect(r.stuck).toBe(0)
++    expect(r.log.length).toBe(before.log)
++    expect(Object.keys(r.placed).length).toBe(before.placed)
++    expect(maxSteps(r)).toBe(before.max + RESUME_BONUS)
++    // it carries on with the next step number, and a finished run is not touched
++    const next = await runStep(r, async () => ({ ok: true, reply: '{"why":"x","action":"check_plan","args":{}}', model: 'm' }))
++    expect(next.entry?.n).toBe(before.log + 1)
++    expect(resumeRun({ ...s, status: 'done' }).status).toBe('done')
++  })
++
++  test('the step limit fails the run, and a resume lets it carry on', async () => {
++    let s = fresh()
++    s = { ...s, log: Array.from({ length: 40 }, (_, i) => ({ n: i + 1, stage: 'brief' as const, action: 'x', why: '', ok: true, result: '' })) }
++    const llm: StepLlm = async () => ({ ok: true, reply: '{"why":"x","action":"set_brief","args":{"bedrooms":3,"bathrooms":3}}', model: 'm' })
++    const over = await runStep(s, llm)
++    expect(over.state.status).toBe('failed')
++    const again = await runStep(resumeRun(over.state), llm)
++    expect(again.entry?.ok).toBe(true)
++  })
++})
+diff --git a/apps/editor/skills/house-design/SKILL.md b/apps/editor/skills/house-design/SKILL.md
+index d8a6c9c..9f6f2f8 100644
+--- a/apps/editor/skills/house-design/SKILL.md
++++ b/apps/editor/skills/house-design/SKILL.md
+@@ -14,7 +14,7 @@ EN: This is the playbook the design agent loads. The model makes every design de
+ - One tool call per reply. Reply with ONE JSON object only: {"why":"max 15 words","action":"<tool>","args":{...}}. No text outside the JSON.
+ - Units are metres. x runs east, z runs south. Rooms are rectangles. The house must stay inside the allowed box shown in the state.
+ - Use the exact room names from the program. Name rooms in the user's language.
+-- If a tool rejects your action, read the reason and fix that one thing. Do not repeat the same call.
++- If a tool rejects your action, read the reason and fix that one thing. Do not repeat the same call. A rejection can name the nearest free spot: use it, or choose another size or place, then continue.
+ - Read-only knowledge tools exist: load_skill (notes: spatial_planning, saudi_building_code) and search_reference_layouts (example layouts). They change nothing. Use them before you decide, at most 4 calls in the run. Loaded notes appear in your state under NOTES YOU LOADED.
+ - Reference layouts are examples written as starting patterns, not approved designs. Adapt them to this lot: never copy coordinates that do not fit.
+ - Never claim a building-code number. Sizes below are typical working values, not code.

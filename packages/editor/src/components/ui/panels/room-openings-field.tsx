@@ -80,7 +80,7 @@ export function RoomOpeningsField({
       ) : (
         openings.map((opening, index) => (
           <button
-            className="flex items-center justify-between rounded-md px-2 py-1 text-left transition-colors hover:bg-accent"
+            className="flex items-center justify-between rounded-md px-2 py-1 text-start transition-colors hover:bg-accent"
             data-floor-opening-row={opening.id}
             key={opening.id}
             onClick={() => useViewer.getState().setSelection({ selectedIds: [opening.id] })}

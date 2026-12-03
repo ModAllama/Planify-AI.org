@@ -230,7 +230,7 @@ function GuidesControl() {
         {/* Toggle button */}
         <ActionButton
           className={cn(
-            'rounded-r-none p-0',
+            'rounded-e-none p-0',
             showGuides
               ? 'bg-black/9 hover:bg-black/9 dark:bg-white/15'
               : 'opacity-60 grayscale hover:bg-black/4 hover:opacity-100 hover:grayscale-0',
@@ -262,7 +262,7 @@ function GuidesControl() {
             aria-expanded={isOpen}
             aria-label={i18n._({ id: 'editor.actionMenu.viewToggles.guideImageSettings', message: 'Guide image settings' })}
             className={cn(
-              'flex h-11 w-6 items-center justify-center rounded-r-lg transition-colors',
+              'flex h-11 w-6 items-center justify-center rounded-e-lg transition-colors',
               showGuides
                 ? isOpen
                   ? 'bg-black/6 dark:bg-white/10'
@@ -307,7 +307,7 @@ function GuidesControl() {
           )}
 
           {hasGuides ? (
-            <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+            <div className="max-h-56 space-y-2 overflow-y-auto pe-1">
               {guides.map((guide, index) => (
                 <div
                   className={cn(
@@ -320,7 +320,7 @@ function GuidesControl() {
                 >
                   <div className="flex min-w-0 items-center gap-2">
                     <button
-                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      className="flex min-w-0 flex-1 items-center gap-2 text-start"
                       onClick={() => handleSelectGuide(guide.id)}
                       type="button"
                     >
@@ -334,7 +334,7 @@ function GuidesControl() {
                           i18n._({ id: 'editor.actionMenu.viewToggles.guideImageNumber', message: 'Guide image {number}', values: { number: index + 1 } })}
                       </p>
                       {selectedReferenceId === guide.id && (
-                        <Check className="ml-auto h-3.5 w-3.5 shrink-0 text-foreground/80" />
+                        <Check className="ms-auto h-3.5 w-3.5 shrink-0 text-foreground/80" />
                       )}
                     </button>
                     <button
@@ -416,7 +416,7 @@ function ScansControl() {
         {/* Toggle button */}
         <ActionButton
           className={cn(
-            'rounded-r-none p-0',
+            'rounded-e-none p-0',
             showScans
               ? 'bg-black/9 hover:bg-black/9 dark:bg-white/15'
               : 'opacity-60 grayscale hover:bg-black/4 hover:opacity-100 hover:grayscale-0',
@@ -444,7 +444,7 @@ function ScansControl() {
             aria-expanded={isOpen}
             aria-label={i18n._({ id: 'editor.actionMenu.viewToggles.scanSettings', message: 'Scan settings' })}
             className={cn(
-              'flex h-11 w-6 items-center justify-center rounded-r-lg transition-colors',
+              'flex h-11 w-6 items-center justify-center rounded-e-lg transition-colors',
               showScans
                 ? isOpen
                   ? 'bg-black/6 dark:bg-white/10'
@@ -489,7 +489,7 @@ function ScansControl() {
           )}
 
           {hasScans ? (
-            <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+            <div className="max-h-56 space-y-2 overflow-y-auto pe-1">
               {scans.map((scan, index) => (
                 <div
                   className={cn(
@@ -502,7 +502,7 @@ function ScansControl() {
                 >
                   <div className="flex min-w-0 items-center gap-2">
                     <button
-                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      className="flex min-w-0 flex-1 items-center gap-2 text-start"
                       onClick={() => handleSelectScan(scan.id)}
                       type="button"
                     >
@@ -516,7 +516,7 @@ function ScansControl() {
                           i18n._({ id: 'editor.actionMenu.viewToggles.scanNumber', message: 'Scan {number}', values: { number: index + 1 } })}
                       </p>
                       {selectedReferenceId === scan.id && (
-                        <Check className="ml-auto h-3.5 w-3.5 shrink-0 text-foreground/80" />
+                        <Check className="ms-auto h-3.5 w-3.5 shrink-0 text-foreground/80" />
                       )}
                     </button>
                     <button
@@ -635,7 +635,7 @@ function ReferenceListSection({
       </div>
 
       {hasItems ? (
-        <div className="max-h-40 space-y-2 overflow-y-auto pr-1">
+        <div className="max-h-40 space-y-2 overflow-y-auto pe-1">
           {nodes.map((node, index) => (
             <div
               className={cn(
@@ -648,7 +648,7 @@ function ReferenceListSection({
             >
               <div className="flex min-w-0 items-center gap-2">
                 <button
-                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  className="flex min-w-0 flex-1 items-center gap-2 text-start"
                   onClick={() => handleSelect(node.id)}
                   type="button"
                 >
@@ -664,7 +664,7 @@ function ReferenceListSection({
                         : i18n._({ id: 'editor.actionMenu.viewToggles.guideImageNumber', message: 'Guide image {number}', values: { number: index + 1 } }))}
                   </p>
                   {selectedReferenceId === node.id && (
-                    <Check className="ml-auto h-3.5 w-3.5 shrink-0 text-foreground/80" />
+                    <Check className="ms-auto h-3.5 w-3.5 shrink-0 text-foreground/80" />
                   )}
                 </button>
                 <button
@@ -736,7 +736,7 @@ function ReferencesControl() {
       <div className="flex items-center">
         <ActionButton
           className={cn(
-            'rounded-r-none p-0',
+            'rounded-e-none p-0',
             anyVisible
               ? 'bg-black/9 hover:bg-black/9 dark:bg-white/15'
               : 'opacity-60 grayscale hover:bg-black/4 hover:opacity-100 hover:grayscale-0',
@@ -767,7 +767,7 @@ function ReferencesControl() {
             aria-expanded={isOpen}
             aria-label={i18n._({ id: 'editor.actionMenu.viewToggles.referenceSettings', message: 'Reference settings' })}
             className={cn(
-              'flex h-11 w-6 items-center justify-center rounded-r-lg transition-colors',
+              'flex h-11 w-6 items-center justify-center rounded-e-lg transition-colors',
               anyVisible
                 ? isOpen
                   ? 'bg-black/6 dark:bg-white/10'
@@ -844,7 +844,7 @@ function ReferenceFloorControl() {
       <div className="flex items-center">
         <ActionButton
           className={cn(
-            'rounded-r-none p-0',
+            'rounded-e-none p-0',
             showReferenceFloor && selectedLevel
               ? 'bg-black/9 hover:bg-black/9 dark:bg-white/15'
               : 'opacity-60 grayscale hover:bg-black/4 hover:opacity-100 hover:grayscale-0',
@@ -874,7 +874,7 @@ function ReferenceFloorControl() {
             aria-expanded={isOpen}
             aria-label={i18n._({ id: 'editor.actionMenu.viewToggles.referenceFloorSettings', message: 'Reference floor settings' })}
             className={cn(
-              'flex h-11 w-6 items-center justify-center rounded-r-lg transition-colors',
+              'flex h-11 w-6 items-center justify-center rounded-e-lg transition-colors',
               showReferenceFloor && selectedLevel
                 ? isOpen
                   ? 'bg-black/6 dark:bg-white/10'
@@ -932,7 +932,7 @@ function ReferenceFloorControl() {
                   return (
                     <button
                       className={cn(
-                        'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/8',
+                        'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/8',
                         isSelected && showReferenceFloor && 'bg-black/6 dark:bg-white/10 text-foreground',
                       )}
                       key={level.id}
@@ -1052,7 +1052,7 @@ function AdjacentWallsControl() {
       <div className="flex items-center">
         <ActionButton
           className={cn(
-            'rounded-r-none p-0',
+            'rounded-e-none p-0',
             active
               ? 'bg-black/9 hover:bg-black/9 dark:bg-white/15'
               : 'opacity-60 grayscale hover:bg-black/4 hover:opacity-100 hover:grayscale-0',
@@ -1074,7 +1074,7 @@ function AdjacentWallsControl() {
             aria-expanded={isOpen}
             aria-label={i18n._({ id: 'editor.actionMenu.viewToggles.wallsBelowAndAboveSettings', message: 'Walls below and above settings' })}
             className={cn(
-              'flex h-11 w-6 items-center justify-center rounded-r-lg transition-colors',
+              'flex h-11 w-6 items-center justify-center rounded-e-lg transition-colors',
               active
                 ? 'bg-black/4 dark:bg-white/5 hover:bg-black/5 dark:hover:bg-white/8'
                 : 'opacity-60 hover:bg-black/4 dark:hover:bg-white/5 hover:opacity-100',
