@@ -3,6 +3,7 @@
 //   brief      the intake card's answers become the brief by code (no model request)
 //   model      one request = one tool call, sent to /api/agent/model, which keeps the provider key on the server
 //   drawing    the verified rooms become a plan with Arabic room names
+import { healOverlaps } from './agent-plan'
 import type { StepEvent } from './design-activity'
 import type { Brief, Ctx, ModelFn, ModelReply, ModelRequest, Msg, SiteInfo, State, ToolSpec } from './design-tools'
 import { checkLimits, limitsFromEnv, type LimitWarning, type Limits } from './design-limits'
@@ -19,7 +20,10 @@ export type IntakeLike = Record<string, string | undefined>
  * The intake card's answers as a Brief. For two or more floors this designs the GROUND floor: reception, kitchen, stairs
  * and service rooms. The bedrooms belong to the upper floor, which this patch does not design yet (the notes say so).
  */
-export function briefFromIntake(a: IntakeLike, extraNotes = ''): Brief {
+/** NEXT_PUBLIC_PLANIFY_FLOORS=0 goes back to the ground floor only (agent-dev-70) */
+export const floorsEnabled = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.NEXT_PUBLIC_PLANIFY_FLOORS !== '0'
+
+export function briefFromIntake(a: IntakeLike, extraNotes = '', floor = 1): Brief {
   const get = (id: string, def: string) => a[id] ?? def
   const type = get('type', 'villa') === 'apartment' ? 'apartment' : 'villa' // 'twin' is a villa designed once (see twinRooms)
   const floorsAsked = Math.min(3, Math.max(1, Number.parseInt(get('floors', '1'), 10) || 1))
@@ -27,6 +31,20 @@ export function briefFromIntake(a: IntakeLike, extraNotes = ''): Brief {
   const beds = Math.min(8, Math.max(1, Number.parseInt(get('bedrooms', '3'), 10) || 3))
   const baths = Math.min(8, Math.max(1, Number.parseInt(get('bathrooms', '3'), 10) || 3))
   const yes = (id: string, def: string) => get(id, def) === 'yes'
+  // agent-dev-89: the default upper-floor program, shared by both briefs and the allocate_floors step.
+  // Saudi custom default (NOT a code rule): bedrooms and the maid room (and a laundry, if one was asked for)
+  // go upstairs, with a small bathroom beside the maid room; reception and service rooms stay on the ground floor.
+  const upperDefault = [...Array.from({ length: beds }, () => 'bedroom'), ...Array.from({ length: Math.max(1, baths - 1) }, () => 'bathroom'), 'hall']
+  if (floors >= 2 && yes('maid', 'no')) upperDefault.push('maid_room')
+  if (floors >= 2 && yes('laundry', 'no')) upperDefault.push('laundry')
+  if (floor >= 2 && floors >= 2) {
+    // an upper floor: bedrooms, the rest of the bathrooms, a landing hall and the stair hall (fixed by code)
+    const upper = [...upperDefault, 'stairs']
+    const n = ['Design the FIRST FLOOR (upper). The ground floor is already drawn. The stair hall is fixed where the ground floor has it. Keep inside the ground-floor outline.']
+    if (upperDefault.includes('maid_room')) n.push('Put a small bathroom next to the maid room (Saudi custom, a default not a code rule).')
+    if (extraNotes.trim()) n.push(extraNotes.trim().slice(0, 400))
+    return { type, floors, rooms: upper, notes: n.join(' ') }
+  }
   const times = (kind: string, n: number) => Array.from({ length: n }, () => kind)
   const rooms: string[] = []
   const notes: string[] = []
@@ -40,15 +58,17 @@ export function briefFromIntake(a: IntakeLike, extraNotes = ''): Brief {
     rooms.push('stairs')
     // a bathroom for the ground floor only; the rest go upstairs with the bedrooms
     rooms.push('bathroom')
-    notes.push(`Design the GROUND floor only. The upper floor (${beds} bedrooms, ${Math.max(0, baths - 1)} more bathrooms) is not designed yet: leave the stairs where they can continue upward.`)
+    const upstairs = upperDefault.filter((k) => k !== 'hall')
+    notes.push(`Design the GROUND floor only. The upper floor (${beds} bedrooms, ${Math.max(0, baths - 1)} more bathrooms${upstairs.includes('maid_room') ? ', the maid room' : ''}) is not designed yet: leave the stairs where they can continue upward.`)
   } else {
     rooms.push(...times('bedroom', beds), ...times('bathroom', baths))
+    if (yes('maid', 'no')) rooms.push('maid_room')
+    if (yes('laundry', 'no')) rooms.push('laundry')
   }
-  if (yes('maid', 'no')) rooms.push('maid_room')
   if (yes('driver', 'no')) rooms.push('driver_room')
   if (extraNotes.trim()) notes.push(extraNotes.trim().slice(0, 400))
   if (floorsAsked === 3) notes.push('The user asked for 3 floors; only the ground floor is designed now.')
-  return { type, floors, rooms, ...(notes.length ? { notes: notes.join(' ') } : {}) }
+  return { type, floors, rooms, ...(floors >= 2 ? { upperRooms: [...upperDefault, 'stairs'] } : {}), ...(notes.length ? { notes: notes.join(' ') } : {}) }
 }
 
 /* ---------------------------------- site and drawing --------------------------------- */
@@ -127,9 +147,9 @@ export const roomNameAr = (kind: string | undefined, id: string): string => {
   return KIND_AR[k] ?? (kind ?? id).replace(/_/g, ' ')
 }
 
-export type PlanOut = { rooms: { name: string; polygon: number[][] }[]; level: 'ground' }
+export type PlanOut = { rooms: { name: string; polygon: number[][] }[]; level: 'ground' | 'upper' }
 /** The verified rooms as a plan: Arabic names, digits after the name when a kind repeats (Western digits). */
-export function roomsToPlan(rooms: GRoom[]): PlanOut {
+export function roomsToPlan(rooms: GRoom[], level: 'ground' | 'upper' = 'ground'): PlanOut {
   // twin villas: ids end with @a or @b; each villa is numbered on its own and named after it
   const grp = (r: GRoom) => (r.id.endsWith('@a') ? 'a' : r.id.endsWith('@b') ? 'b' : '')
   const total: Record<string, number> = {}
@@ -139,7 +159,7 @@ export function roomsToPlan(rooms: GRoom[]): PlanOut {
   }
   const seen: Record<string, number> = {}
   return {
-    level: 'ground',
+    level,
     rooms: rooms.map((r) => {
       const g = grp(r)
       const base = roomNameAr(r.kind, r.id.replace(/@[ab]$/, ''))
@@ -214,6 +234,8 @@ export type DrawResult = string | null | { notes: string[] }
 
 export type LoopOptions = {
   answers: IntakeLike
+  /** agent-dev-89: the upper-floor room list the model chose with allocate_floors on the ground run (overrides the default split) */
+  upperRooms?: string[]
   notes?: string
   site: SiteInfo
   ar: boolean
@@ -221,7 +243,9 @@ export type LoopOptions = {
   post: ModelPost
   model?: string
   /** draws the rooms; returns an error text when the scene refused them */
-  draw: (rooms: GRoom[], openings: PlacedOpening[]) => DrawResult | Promise<DrawResult>
+  draw: (rooms: GRoom[], openings: PlacedOpening[], where?: { upper: boolean }) => DrawResult | Promise<DrawResult>
+  /** agent-dev-70: design an upper floor. site is the ground-floor outline (for a twin, of one villa), stairs the ground-floor stair hall. */
+  upper?: { site: SiteInfo; stairs?: GRoom }
   /** off: no doors, windows or access check (the plan is drawn as in patch 64) */
   openings?: boolean
   onStep?: (e: StepEvent) => void
@@ -255,7 +279,7 @@ export function summaryText(st: State, ar: boolean, requests: number, names: str
     lines.push(ar ? `ملحوظة: الكود أكمل ${st.degraded.length} مرحلة بنفسه لأن ردود الموديل ما نفعتش، فراجع التصميم.` : `Note: code finished ${st.degraded.length} stage(s) itself because the model's answers were not usable. Please review the plan.`)
   }
   if (st.brief?.notes && /GROUND floor only/.test(st.brief.notes)) {
-    lines.push(ar ? 'ده الدور الأرضي فقط. الدور الأول (غرف النوم) لسه ما اتصممش.' : 'This is the ground floor only. The upper floor (bedrooms) is not designed yet.')
+    lines.push(floorsEnabled() ? (ar ? 'ده الدور الأرضي. هسألك قبل ما أنتقل للدور الأول (غرف النوم).' : 'This is the ground floor. I will ask you before moving to the first floor (bedrooms).') : ar ? 'ده الدور الأرضي فقط. الدور الأول (غرف النوم) لسه ما اتصممش.' : 'This is the ground floor only. The upper floor (bedrooms) is not designed yet.')
   }
   for (const n of notes) lines.push(n)
   for (const w of warnings) lines.push((ar ? 'تنبيه: ' : 'Warning: ') + (ar ? w.ar : w.en))
@@ -278,6 +302,9 @@ export async function runAgentLoop(o: LoopOptions): Promise<LoopOutcome> {
     split = sp
     fullSite = sp.half
   }
+  if (o.upper) fullSite = o.upper.site
+  const upper = !!o.upper
+  let replies = 0
   let fatal: string | null = null
   let lastFail: { error: string; attempts?: { reason?: string }[] } | null = null
   let drawError: string | null = null
@@ -287,7 +314,7 @@ export async function runAgentLoop(o: LoopOptions): Promise<LoopOutcome> {
   let drawNotes: string[] = []
   const withOpenings = o.openings !== false
   const step = (e: StepEvent) => o.onStep?.(e)
-  const model = makeModelFn(o.post, {
+  const rawModel = makeModelFn(o.post, {
     ...(o.model ? { model: o.model } : {}),
     onFail: (error, attempts) => {
       lastFail = { error, ...(attempts ? { attempts } : {}) }
@@ -296,10 +323,15 @@ export async function runAgentLoop(o: LoopOptions): Promise<LoopOutcome> {
       fatal = (o.whyFailed?.(attempts) ?? error) || error
     },
   })
+  const model: ModelFn = async (req) => {
+    const r = await rawModel(req)
+    replies++
+    return r
+  }
   // the layout finding is sent to the model once per run (one extra round at most); a plan that still has it after that goes on
   let layoutSent = false
   const accessAndLayout = (rs: GRoom[]): string | null => {
-    const a = accessReport(rs, fullSite)
+    const a = accessReport(rs, fullSite, { upper })
     if (a || layoutSent || layoutOff()) return a
     const l = layoutReport(rs, fullSite.buildable)
     if (l) layoutSent = true
@@ -310,9 +342,18 @@ export async function runAgentLoop(o: LoopOptions): Promise<LoopOutcome> {
     ask: async () => '',
     loadSkill: o.loadSkill,
     render: async (rooms) => {
-      const all = split ? twinRooms(rooms, split.axis, split.mid) : rooms
-      const plan = withOpenings ? planOpenings(all, o.site) : { openings: [], unreachable: [], entrances: [], notes: [] }
-      const res = await o.draw(all, plan.openings)
+      let all = split ? twinRooms(rooms, split.axis, split.mid) : rooms
+      const plan = withOpenings ? planOpenings(all, o.site, { upper }) : { openings: [], unreachable: [], entrances: [], notes: [] }
+      let res = await o.draw(all, plan.openings, { upper })
+      // agent-dev-82: a fit that fails on rounding slivers is healed once, then drawn again, instead of ending the run with an empty plot
+      if (typeof res === 'string') {
+        const healed = healOverlaps(all)
+        const again = await o.draw(healed, plan.openings, { upper })
+        if (typeof again !== 'string') {
+          res = again
+          all = healed
+        }
+      }
       if (typeof res === 'string') drawError = res
       else {
         drawn = all
@@ -322,17 +363,23 @@ export async function runAgentLoop(o: LoopOptions): Promise<LoopOutcome> {
         if (withOpenings) o.onStep?.({ kind: 'code', what: 'openings', ok: true, note: `${plan.openings.filter((x) => x.type === 'door').length} doors, ${plan.openings.filter((x) => x.type === 'window').length} windows` })
       }
     },
-    brief: briefFromIntake(o.answers, o.notes ?? ''),
+    brief: (() => {
+      const b = briefFromIntake(o.answers, o.notes ?? '', upper ? 2 : 1)
+      // agent-dev-89: the ground run's allocate_floors decision wins over the default split
+      if (upper && o.upperRooms?.length) b.rooms = [...o.upperRooms]
+      return b
+    })(),
+    ...(o.upper?.stairs ? { fixedStairs: o.upper.stairs } : {}),
     onStep: step,
     stop: () => !!fatal || !!o.stop?.(),
     autoRender: true,
     ...(o.dimsByCodeWhenClean ? { dimsByCodeWhenClean: true } : {}),
     ...(withOpenings ? { accessCheck: accessAndLayout } : {}),
   }
-  return finish(o, ctx, model, twin, () => ({ fatal, lastFail, drawError, drawn, placed, access, drawNotes }))
+  return finish(o, ctx, model, twin, () => ({ replies, fatal, lastFail, drawError, drawn, placed, access, drawNotes }))
 }
 
-type Probe = () => { placed: PlacedOpening[]; access: { unreachable: { id: string; kind: string }[]; notes: string[] }; drawNotes: string[]; fatal: string | null; lastFail: { error: string; attempts?: { reason?: string }[] } | null; drawError: string | null; drawn: GRoom[] | null }
+type Probe = () => { replies: number; placed: PlacedOpening[]; access: { unreachable: { id: string; kind: string }[]; notes: string[] }; drawNotes: string[]; fatal: string | null; lastFail: { error: string; attempts?: { reason?: string }[] } | null; drawError: string | null; drawn: GRoom[] | null }
 
 async function finish(o: LoopOptions, ctx: Ctx, model: ModelFn, twin: boolean, probe: Probe): Promise<LoopOutcome> {
   let state: State | null = null
@@ -360,6 +407,15 @@ async function finish(o: LoopOptions, ctx: Ctx, model: ModelFn, twin: boolean, p
     return { ok: false, reason: why, stopped: false, requests, state }
   }
   const names = roomsToPlan(p.drawn).rooms.map((r) => r.name)
+  // agent-dev-76: not one model reply in the whole run = the drawing came only from the code fallback. Say so, do not present it as a design.
+  const noModel = p.replies === 0 && requests > 0
+  const noModelText = o.ar
+    ? 'لم يرد أي موديل. هذا رسم احتياطي بالكود فقط وليس تصميما من سند. راجع مفاتيح الموديلات وأسماءها في الإعدادات.'
+    : 'No model replied. This is a code-only fallback drawing, not a Sanad design. Check the model keys and model names in settings.'
+  if (noModel) {
+    console.warn('[sanad] no model reply in this run:', JSON.stringify(p.lastFail ?? {}))
+    o.onStep?.({ kind: 'error', text: noModelText })
+  }
   // The plan model: checked by code before the summary. A problem here never undoes the drawing, it is reported.
   let warnings: LimitWarning[] = []
   const pm = modelFromRooms(p.drawn, twin, p.placed)
@@ -373,5 +429,6 @@ async function finish(o: LoopOptions, ctx: Ctx, model: ModelFn, twin: boolean, p
     o.onStep?.({ kind: 'code', what: 'limits', ok: warnings.length === 0, ...(warnings.length ? { note: warnings.map((w) => w.en).join(' ') } : {}) })
   }
   o.onStep?.({ kind: 'done', requests, ...(state.degraded.length ? { note: state.degraded.join('; ') } : {}) })
-  return { ok: true, summary: summaryText(state, o.ar, requests, names, twin, warnings, [...p.drawNotes, ...accessNotes(p.access, p.drawn, o.ar)]), warnings, rooms: names.length, requests, degraded: state.degraded, state }
+  if (noModel) state.degraded.push('no model reply')
+  return { ok: true, summary: (noModel ? `${noModelText}\n\n` : '') + summaryText(state, o.ar, requests, names, twin, warnings, [...p.drawNotes, ...accessNotes(p.access, p.drawn, o.ar)]), warnings, rooms: names.length, requests, degraded: state.degraded, state }
 }

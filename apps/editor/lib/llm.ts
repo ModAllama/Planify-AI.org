@@ -17,8 +17,8 @@ export const DEFAULT_LLM_BASE_URL = 'https://openrouter.ai/api/v1'
 // gemini uses Google's OpenAI-compatible endpoint; the free tier covers all listed models.
 export const LLM_PRESETS: Record<string, { baseUrl: string; model: string; keyEnv: string }> = {
   openrouter: { baseUrl: DEFAULT_LLM_BASE_URL, model: 'openrouter/free', keyEnv: 'OPENROUTER_API_KEY' },
-  gemini: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash', keyEnv: 'GEMINI_API_KEY' },
-  groq: { baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile', keyEnv: 'GROQ_API_KEY' },
+  gemini: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-3.5-flash-lite', keyEnv: 'GEMINI_API_KEY' },
+  groq: { baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', keyEnv: 'GROQ_API_KEY' },
 }
 
 /** Free models the chat's model picker offers, per provider preset. */
@@ -30,8 +30,16 @@ export const MODEL_SUGGESTIONS: Record<string, string[]> = {
     'baidu/ernie-5.5-flash-preview:free',
     'nvidia/nemotron-3.5-super-vl:free',
   ],
-  gemini: ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'],
-  groq: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+  // agent-dev-76: defaults checked against the providers' docs on 2026-12-03; override without code via LLM_GEMINI_MODELS / LLM_GROQ_MODELS (comma list, in order)
+  gemini: ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+  groq: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
+}
+
+/** The ordered model list for a provider: the env list when set, else the defaults above. */
+export function providerModels(provider: 'gemini' | 'groq', env: Record<string, string | undefined> = process.env): string[] {
+  const raw = env[provider === 'gemini' ? 'LLM_GEMINI_MODELS' : 'LLM_GROQ_MODELS']?.trim()
+  const list = raw ? raw.split(',').map((m) => m.trim()).filter(Boolean) : []
+  return list.length ? list : (MODEL_SUGGESTIONS[provider] ?? [])
 }
 
 /**
@@ -59,16 +67,16 @@ export function resolveEndpoint(
 /** The picker list: the active provider's free shortlist, plus Groq and Gemini when their keys are set. */
 export function pickerModels(base: string[], env: Record<string, string | undefined> = process.env): string[] {
   const extra: string[] = []
-  if (env.GROQ_API_KEY?.trim()) extra.push(...(MODEL_SUGGESTIONS.groq ?? []).map((m) => `groq:${m}`))
-  if (env.GEMINI_API_KEY?.trim()) extra.push(...(MODEL_SUGGESTIONS.gemini ?? []).map((m) => `gemini:${m}`))
+  if (env.GROQ_API_KEY?.trim()) extra.push(...providerModels('groq', env).map((m) => `groq:${m}`))
+  if (env.GEMINI_API_KEY?.trim()) extra.push(...providerModels('gemini', env).map((m) => `gemini:${m}`))
   return [...base, ...extra].filter((m, i, all) => all.indexOf(m) === i)
 }
 
 /** Models to try behind the picked one: Groq first (fast, free tier), when its key is set. */
 export function safeFallbacks(env: Record<string, string | undefined> = process.env): string[] {
   const list: string[] = []
-  if (env.GROQ_API_KEY?.trim()) list.push('groq:llama-3.3-70b-versatile', 'groq:llama-3.1-8b-instant')
-  if (env.GEMINI_API_KEY?.trim()) list.push('gemini:gemini-2.5-flash')
+  if (env.GROQ_API_KEY?.trim()) list.push(...providerModels('groq', env).map((m) => `groq:${m}`))
+  if (env.GEMINI_API_KEY?.trim()) list.push(...providerModels('gemini', env).map((m) => `gemini:${m}`))
   return list
 }
 
@@ -238,11 +246,31 @@ export type Attempt = {
     | 'other'
   latencyMs: number
   detail?: string
+  /** from the Retry-After header of a 429/503, in ms (agent-dev-80) */
+  retryAfterMs?: number
 }
 
 export type ChatResult =
   | { ok: true; model: string; reply: string; usedFallback: boolean; attempts: Attempt[] }
   | { ok: false; error: string; attempts: Attempt[] }
+
+/** Retry-After as ms (seconds or an HTTP date), capped at 60 s; undefined when absent */
+function retryAfter(res: { headers?: { get?: (n: string) => string | null } }): number | undefined {
+  const v = res.headers?.get?.('retry-after')
+  if (!v) return undefined
+  const n = Number(v)
+  const ms = Number.isFinite(n) ? n * 1000 : Date.parse(v) - Date.now()
+  return Number.isFinite(ms) && ms > 0 ? Math.min(ms, 60_000) : undefined
+}
+
+/** agent-dev-80: models that answered 429/5xx rest for a while, and models the provider says do not exist are not asked again until restart. */
+const cooldown = new Map<string, number>()
+const deadModels = new Set<string>()
+export function resetModelHealth(): void {
+  cooldown.clear()
+  deadModels.clear()
+}
+const providerOf = (m: string): string => /^(groq|gemini|openrouter):/i.exec(m)?.[1]?.toLowerCase() ?? 'default'
 
 function classify(status: number): Attempt['reason'] {
   if (status === 429) return 'rate_limited'
@@ -326,6 +354,7 @@ async function askOnce(
           reason: classify(response.status),
           latencyMs,
           detail: scrub(text, ep.apiKey),
+          ...(retryAfter(response) ? { retryAfterMs: retryAfter(response) as number } : {}),
         },
       }
     }
@@ -422,14 +451,32 @@ export async function chatWithFallback(
   } = {},
 ): Promise<ChatResult> {
   const attempts: Attempt[] = []
-  const models = [config.model, ...config.fallbackModels].filter((m): m is string => m !== null)
+  const all = [config.model, ...config.fallbackModels].filter((m): m is string => m !== null)
+  // dead ids (404) are dropped while others remain; models still resting after a 429 go last
+  const alive = all.filter((m) => !deadModels.has(m))
+  const nowMs = Date.now()
+  const rested = (m: string) => (cooldown.get(m) ?? 0) <= nowMs
+  let models = [...(alive.length ? alive : all)].sort((a, b) => Number(!rested(a)) - Number(!rested(b)))
+  if (models.length && models.every((m) => !rested(m)) && !options.fetchImpl) {
+    const soonest = Math.min(...models.map((m) => cooldown.get(m) ?? 0)) - nowMs
+    if (soonest > 0) await new Promise((resolve) => setTimeout(resolve, Math.min(soonest, 8000)))
+  }
+  const triedNow = new Set<string>()
   if (!(config.apiKey || models.some((m) => resolveEndpoint(config, m).apiKey)) || models.length === 0 || config.baseUrlError) {
     return { ok: false, error: 'LLM is not configured', attempts }
   }
   const deadline = Date.now() + (options.totalMs ?? Number.POSITIVE_INFINITY)
   // A rejected key ends only the models that use that endpoint, so Groq can still answer behind a bad OpenRouter key.
   const badEndpoints = new Set<string>()
-  for (const [index, model] of models.entries()) {
+  let lastFailedProvider: string | null = null
+  for (let index = 0; index < models.length; index++) {
+    // after a failure, a model from the OTHER provider goes first (its limit is separate)
+    if (lastFailedProvider) {
+      const j = models.findIndex((m, k) => k >= index && providerOf(m) !== lastFailedProvider && rested(m))
+      if (j > index) models = [...models.slice(0, index), models[j] as string, ...models.slice(index).filter((_, k) => k + index !== j)]
+    }
+    const model = models[index] as string
+    triedNow.add(model)
     if (badEndpoints.has(resolveEndpoint(config, model).baseUrl)) continue
     // One retry on the same model for a busy or empty answer, then the next model.
     for (let tryNo = 0; tryNo < (options.retryBusy ? 2 : 1); tryNo++) {
@@ -460,6 +507,12 @@ export async function chatWithFallback(
         break
       }
       attempts.push(attempt)
+      if (!attempt.ok) {
+        lastFailedProvider = providerOf(model)
+        if (attempt.reason === 'rate_limited') cooldown.set(model, Date.now() + (attempt.retryAfterMs ?? 30_000))
+        else if (attempt.reason === 'server_error') cooldown.set(model, Date.now() + (attempt.retryAfterMs ?? 10_000))
+        else if (attempt.reason === 'bad_model' && attempt.status === 404) deadModels.add(model)
+      }
       if (attempt.ok) return { ok: true, model, reply, usedFallback: index > 0, attempts }
       if (attempt.reason === 'auth') {
         badEndpoints.add(epNow.baseUrl)
@@ -469,7 +522,9 @@ export async function chatWithFallback(
       // A Groq 400 "Tool choice is none, but model called a tool" is the model's own slip: try the same model once more, then the next.
       const again = attempt.reason === 'rate_limited' || (attempt.status === 400 && /tool choice is none/i.test(attempt.detail ?? ''))
       if (!again) break
-      await new Promise((resolve) => setTimeout(resolve, 1500))
+      // a long Retry-After means: go to the next model now, do not wait here
+      if ((attempt.retryAfterMs ?? 0) > 3000) break
+      await new Promise((resolve) => setTimeout(resolve, Math.max(1500, attempt.retryAfterMs ?? 0)))
     }
   }
   return { ok: false, error: 'No model produced a reply', attempts }

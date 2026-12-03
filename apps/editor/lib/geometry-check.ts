@@ -5,7 +5,7 @@
 // The checker reports and may snap tiny errors (repairGeometry); the model rewrites the numbers.
 
 export type Pt = [number, number]
-export type GRoom = { id: string; kind?: string; polygon: Pt[]; floor?: number }
+export type GRoom = { id: string; kind?: string; polygon: Pt[]; floor?: number; stairLayout?: 'straight' | 'l' | 'u'; stairTurn?: 'left' | 'right' }
 /** DEFAULT minimum interior angle of a room corner, in degrees (agent-dev-69). A logical rule, not tied to a building code.
  *  NEXT_PUBLIC_PLANIFY_MIN_ANGLE changes it; 0 turns it off. Right angles are never required. */
 export const MIN_ANGLE_DEG = 45
@@ -240,14 +240,15 @@ export function inscribedWidth(poly: Pt[]): number {
   let best = mk((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2, 0)
   for (const c of cells) if (c.d > best.d) best = c
   let guard = 0
-  while (cells.length && guard++ < 4000) {
+  // agent-dev-82: 5 cm precision is enough for a width check, and 0.5 cm made a rotated plot take 5-10 s
+  while (cells.length && guard++ < 600) {
     cells.sort((p, q) => q.max - p.max)
     const c = cells.shift()!
     if (c.d > best.d) best = c
-    if (c.max - best.d <= 0.005) continue
+    if (c.max - best.d <= 0.05) continue
     const hh = c.h / 2
     cells.push(mk(c.x - hh, c.z - hh, hh), mk(c.x + hh, c.z - hh, hh), mk(c.x - hh, c.z + hh, hh), mk(c.x + hh, c.z + hh, hh))
-    if (cells.length > 3000) cells = cells.slice(0, 3000)
+    if (cells.length > 400) cells = cells.slice(0, 400)
   }
   return best.d > 0 ? best.d * 2 : 0
 }
@@ -471,4 +472,78 @@ export function geometryReport(res: GeoResult, max = 8): string {
   const lines = res.errors.slice(0, max).map((e) => `- [${e.code}] ${e.message}`)
   if (res.errors.length > max) lines.push(`- ... and ${res.errors.length - max} more`)
   return `GEOMETRY ERRORS (${res.errors.length}):\n${lines.join('\n')}`
+}
+
+/**
+ * Welds the rooms of a finished plan (agent-dev-76). Rounding each room alone leaves a corner of one room a hair off the
+ * slanted wall of its neighbour (0.0004 m is enough for the editor to call it an overlap). A corner that is within tol of a
+ * neighbour's wall (and not at that wall's end) is moved exactly onto the wall, and the same point is added to the
+ * neighbour's wall as a corner, so both rooms share one identical line. Straight, axis-aligned plans are not changed.
+ */
+/** agent-dev-86: drop vertices nearer than tol to their predecessor or nearly on the line between their neighbours.
+ *  Welding and clipping leave 1 mm zigzags that can cross the polygon, and enough T-junction insertions push a room
+ *  past the plan schema's 12-point limit (sweep traps hit both). Still over the limit after that, drop the flattest
+ *  vertices until it fits. */
+export function simplifyRooms(rooms: GRoom[], tol = 0.02, maxPts = 12): GRoom[] {
+  const dev = (a: Pt, b: Pt, c: Pt) => {
+    const L = Math.hypot(c[0] - a[0], c[1] - a[1])
+    return L < 1e-9 ? 0 : Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / L
+  }
+  // agent-dev-88: a vertex that coincides with another room's vertex anchors a shared wall (weldRooms put it there);
+  // dropping it reopens a sliver against that neighbour, so it is never simplified away while a choice exists
+  const anchor = (r: GRoom, q: Pt) => rooms.some((o) => o !== r && o.polygon.some((w) => Math.hypot(w[0] - q[0], w[1] - q[1]) < 0.005))
+  return rooms.map((r) => {
+    let p = r.polygon.filter((q, i) => i === 0 || Math.hypot(q[0] - r.polygon[i - 1]![0], q[1] - r.polygon[i - 1]![1]) >= tol)
+    while (p.length > 3 && Math.hypot(p[0]![0] - p[p.length - 1]![0], p[0]![1] - p[p.length - 1]![1]) < tol) p = p.slice(0, -1)
+    let changed = true
+    while (changed && p.length > 3) {
+      changed = false
+      for (let i = 0; i < p.length; i++) {
+        if (anchor(r, p[i]!)) continue
+        if (dev(p[(i - 1 + p.length) % p.length]!, p[i]!, p[(i + 1) % p.length]!) < tol) { p = [...p.slice(0, i), ...p.slice(i + 1)]; changed = true; break }
+      }
+    }
+    while (p.length > maxPts) {
+      let bi = -1
+      let bdev = Infinity
+      for (let i = 0; i < p.length; i++) {
+        const d = dev(p[(i - 1 + p.length) % p.length]!, p[i]!, p[(i + 1) % p.length]!)
+        if (d < bdev && (!anchor(r, p[i]!) || bi === -1)) { bdev = d; bi = i }
+      }
+      p = [...p.slice(0, bi), ...p.slice(bi + 1)]
+    }
+    return { ...r, polygon: p }
+  })
+}
+
+export function weldRooms(rooms: GRoom[], tol = 0.03): GRoom[] {
+  const out = rooms.map((r) => ({ ...r, polygon: r.polygon.map((p) => [p[0], p[1]] as Pt) }))
+  for (let a = 0; a < out.length; a++) {
+    for (let b = 0; b < out.length; b++) {
+      if (a === b) continue
+      const A = out[a]!
+      const B = out[b]!
+      for (let i = 0; i < A.polygon.length; i++) {
+        const v = A.polygon[i]!
+        for (let k = 0; k < B.polygon.length; k++) {
+          const p = B.polygon[k]!
+          const q = B.polygon[(k + 1) % B.polygon.length]!
+          const ex = q[0] - p[0]
+          const ez = q[1] - p[1]
+          const l2 = ex * ex + ez * ez
+          if (l2 < 1e-12) continue
+          const t = ((v[0] - p[0]) * ex + (v[1] - p[1]) * ez) / l2
+          if (t <= 0 || t >= 1) continue
+          const px = p[0] + t * ex
+          const pz = p[1] + t * ez
+          const d = Math.hypot(v[0] - px, v[1] - pz)
+          if (d > tol || Math.hypot(v[0] - p[0], v[1] - p[1]) < tol || Math.hypot(v[0] - q[0], v[1] - q[1]) < tol) continue
+          if (d > 1e-12) A.polygon[i] = [px, pz]
+          if (!B.polygon.some((w) => Math.hypot(w[0] - px, w[1] - pz) < 1e-9)) B.polygon.splice(k + 1, 0, [px, pz])
+          break
+        }
+      }
+    }
+  }
+  return out
 }

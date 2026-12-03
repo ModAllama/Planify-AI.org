@@ -71,7 +71,8 @@ async function main() {
   const b1 = briefFromIntake(answers)
   check('brief from intake: villa, 1 floor, rooms listed', b1.type === 'villa' && b1.floors === 1 && b1.rooms.filter((r) => r === 'bedroom').length === 2 && b1.rooms.includes('majlis') && b1.rooms.includes('dining'))
   const b2 = briefFromIntake({ ...answers, floors: '2', maid: 'yes', driver: 'yes' })
-  check('two floors: ground floor only, stairs, service rooms, honest note', !b2.rooms.includes('bedroom') && b2.rooms.includes('stairs') && b2.rooms.includes('maid_room') && b2.rooms.includes('driver_room') && /GROUND floor only/.test(b2.notes ?? ''))
+  // agent-dev-89: two floors put the maid room upstairs (Saudi custom default), the driver room stays downstairs
+  check('two floors: ground floor only, stairs, service rooms, honest note', !b2.rooms.includes('bedroom') && b2.rooms.includes('stairs') && !b2.rooms.includes('maid_room') && (b2.upperRooms ?? []).includes('maid_room') && b2.rooms.includes('driver_room') && /GROUND floor only/.test(b2.notes ?? ''))
   const b3 = briefFromIntake({ type: 'apartment', majlis: 'no' })
   check('apartment, defaults, no dining and no majlis', b3.type === 'apartment' && !b3.rooms.includes('dining') && !b3.rooms.includes('majlis'))
   check('front edge mapping n e s w', siteFromRect({ minX: 0, minZ: 0, maxX: 1, maxZ: 1 }, 'n').frontEdge === 0 && siteFromRect({ minX: 0, minZ: 0, maxX: 1, maxZ: 1 }, 'e').frontEdge === 1 && siteFromRect({ minX: 0, minZ: 0, maxX: 1, maxZ: 1 }, null).frontEdge === 2 && siteFromRect({ minX: 0, minZ: 0, maxX: 1, maxZ: 1 }, 'w').frontEdge === 3)
@@ -101,6 +102,21 @@ async function main() {
   check('activity text: Arabic and English, Western digits', /3/.test(d.ar) && !/[\u0660-\u0669]/.test(d.ar) && /Request 3/.test(d.en))
   resetActivity()
   check('activity: reset', getActivity().lines.length === 0 && getActivity().requests === 0 && !getActivity().finished)
+
+  // ----- agent-dev-98: per-floor sections, calm retries, detail in console
+  resetActivity()
+  pushStep({ kind: 'floor', ar: 'الدور الأرضي', en: 'Ground floor' })
+  pushStep({ kind: 'model', level: 'zones', n: 1 })
+  pushStep({ kind: 'done', requests: 1 })
+  pushStep({ kind: 'floor', ar: 'الدور الأول', en: 'First floor' })
+  pushStep({ kind: 'model', level: 'zones', n: 1 })
+  const two = getActivity()
+  check('activity: two floor sections, ground finished, upper running', two.sections.length === 2 && two.sections[0]!.en === 'Ground floor' && two.sections[0]!.finished && !two.sections[1]!.finished && !two.finished)
+  check('activity: flat lines keep both floors, requests add up', two.lines.length === 3 && two.requests === 2)
+  pushStep({ kind: 'tool', name: 'propose_rooms', ok: false, note: 'unknown kind "cinema"' })
+  const lastLine = getActivity().lines[getActivity().lines.length - 1]!
+  check('activity: a rejected step is a calm retry line, detail only in console', lastLine.ok === false && lastLine.detail === undefined && /retrying/.test(lastLine.en) && /بيحاول تاني/.test(lastLine.ar))
+  resetActivity()
 
   // ----- runDesign opt-in pieces
   check('caps unchanged', DEFAULT_CAPS.maxCalls === 40 && DEFAULT_CAPS.roundsPerLevel === 3 && DEFAULT_CAPS.strikesPerLevel === 3 && DEFAULT_CAPS.goBacks === 2)
@@ -194,7 +210,7 @@ async function main() {
   check('summary carries the warning text', /Warning: Floor 1 is larger/.test(sm))
   const stairsDrawn: GRoom[][] = []
   const rs = await runAgentLoop({ answers: { ...answers, floors: '2' }, site, ar: true, loadSkill: SKILL, post: async () => ({ ok: true, text: '', model: 'm' }), draw: (r) => { stairsDrawn.push(r); return null }, run: (ctx, model) => runDesign(ctx, loopModelViaPost(model)) })
-  check('loop: two floors still runs and the summary says ground floor only', rs.ok && /الدور الأرضي فقط/.test((rs as any).summary))
+  check('loop: two floors still runs and the summary says this is the ground floor', rs.ok && /ده الدور الأرضي/.test((rs as any).summary))
   const stepsText = describeStep({ kind: 'code', what: 'plan', ok: false })
   check('activity text for plan and limits', /نموذج/.test(stepsText.ar) && /warning/.test(describeStep({ kind: 'code', what: 'limits', ok: false }).en))
 

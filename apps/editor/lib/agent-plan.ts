@@ -1,4 +1,6 @@
+import polygonClipping from 'polygon-clipping'
 import { z } from 'zod'
+import { simplifyRooms, weldRooms, type GRoom } from './geometry-check'
 
 // Plan format the assistant may return (step 7B3). Pure module: no server imports,
 // so the client panel can use it for the preview. Nothing here touches the scene.
@@ -54,12 +56,17 @@ function cross(o: Pt, a: Pt, b: Pt) {
 const EPS = 1e-9
 
 /** True when the segments cross at a point inside both (touching ends or collinear overlap do not count). */
-function properCross(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
-  const d1 = cross(a, b, c)
-  const d2 = cross(a, b, d)
-  const d3 = cross(c, d, a)
-  const d4 = cross(c, d, b)
-  return d1 * d2 < -EPS && d3 * d4 < -EPS
+function properCross(a: Pt, b: Pt, c: Pt, d: Pt) {
+  // Crossing counts only when the walls really go through each other: an end that is within 1 cm of the other wall is
+  // rounding, not an overlap (slanted shared walls cannot be exact to the millimetre after rounding, agent-dev-76).
+  const TOL = 0.01
+  const lab = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+  const lcd = Math.hypot(d[0] - c[0], d[1] - c[1]) || 1
+  const d1 = cross(a, b, c) / lab
+  const d2 = cross(a, b, d) / lab
+  const d3 = cross(c, d, a) / lcd
+  const d4 = cross(c, d, b) / lcd
+  return d1 * d2 < 0 && Math.min(Math.abs(d1), Math.abs(d2)) > TOL && d3 * d4 < 0 && Math.min(Math.abs(d3), Math.abs(d4)) > TOL
 }
 
 function edges(poly: number[][]): [Pt, Pt][] {
@@ -108,7 +115,53 @@ export function roomsOverlap(a: number[][], b: number[][]): boolean {
   for (const [p, q] of edges(a)) {
     for (const [r, s] of edges(b)) if (properCross(p, q, r, s)) return true
   }
-  return inside(centroid(a), b) || inside(centroid(b), a)
+  // agent-dev-80: a concave room (a hall around a stair) can have its centroid inside its neighbour, so measure the shared AREA instead
+  try {
+    const ring = (p: number[][]) => [[...p.map((v) => [v[0] as number, v[1] as number] as [number, number])]]
+    const res = polygonClipping.intersection(ring(a) as never, ring(b) as never)
+    let ar = 0
+    for (const poly of res) {
+      const r = poly[0] ?? []
+      ar += Math.abs(r.reduce((t, p, i) => { const q = r[(i + 1) % r.length] as [number, number]; return t + p[0] * q[1] - q[0] * p[1] }, 0) / 2)
+    }
+    return ar > 0.05
+  } catch {
+    return inside(centroid(a), b) || inside(centroid(b), a)
+  }
+}
+
+/** agent-dev-82: removes overlaps left by rounding. For each overlapping pair the smaller room gives up the shared sliver (polygon difference),
+ *  so the two rooms then share exactly one line. Rooms are never dropped and never grow. Up to 3 passes. */
+export function healOverlaps<T extends { polygon: number[][] }>(rooms: T[]): T[] {
+  const areaOf = (p: number[][]) => Math.abs(p.reduce((t, a, i) => { const q = p[(i + 1) % p.length] as number[]; return t + (a[0] as number) * (q[1] as number) - (q[0] as number) * (a[1] as number) }, 0) / 2)
+  const out = rooms.map((r) => ({ ...r }))
+  for (let pass = 0; pass < 3; pass++) {
+    let changed = false
+    for (let i = 0; i < out.length; i++) {
+      for (let j = i + 1; j < out.length; j++) {
+        const a = out[i] as T
+        const b = out[j] as T
+        if (!roomsOverlap(a.polygon, b.polygon)) continue
+        const [keep, lose] = areaOf(a.polygon) >= areaOf(b.polygon) ? [a, b] : [b, a]
+        try {
+          const ring = (p: number[][]) => [[...p.map((v) => [v[0] as number, v[1] as number] as [number, number])]]
+          const res = polygonClipping.difference(ring(lose.polygon) as never, ring(keep.polygon) as never)
+          let best: number[][] | null = null
+          let bestA = 0
+          for (const poly of res) {
+            const r = (poly[0] ?? []).slice(0, -1) as number[][]
+            const ar = r.length >= 3 ? areaOf(r) : 0
+            if (ar > bestA) { bestA = ar; best = r }
+          }
+          if (best && bestA >= 0.5 * areaOf(lose.polygon)) { (lose as { polygon: number[][] }).polygon = best; changed = true }
+        } catch {
+          // leave the pair as it is
+        }
+      }
+    }
+    if (!changed) break
+  }
+  return out
 }
 
 // Usual upper bounds for a villa, by room name. Only warnings: the user decides.
@@ -252,7 +305,21 @@ export function fitPlanToLot(
       ]),
     })),
   }
-  const check = validatePlan(fitted)
+  // agent-dev-88: snapping each room's points on its own pulls slanted shared walls apart by up to 1 cm
+  // at T-junctions; weld them back together before the check so a valid plan stays valid
+  fitted.rooms = simplifyRooms(weldRooms(fitted.rooms.map((r, i) => ({ id: r.name ?? String(i), polygon: r.polygon as Pt[] })) as GRoom[])).map((s, i) => ({ ...fitted.rooms[i]!, polygon: s.polygon }))
+  let check = validatePlan(fitted)
+  if (!check.ok && check.problems.every((p) => p.code === 'overlap')) {
+    // rounding left slivers between slanted walls: heal them instead of stopping the run
+    fitted.rooms = healOverlaps(fitted.rooms)
+    check = validatePlan(fitted)
+  }
+  if (!check.ok && check.problems.every((p) => p.code === 'self_intersect')) {
+    // agent-dev-86: healing left a 1 mm zigzag that crosses the polygon: drop near-duplicate and near-collinear
+    // vertices, then heal once more for any sliver the cleanup reopened
+    fitted.rooms = healOverlaps(simplifyRooms(fitted.rooms.map((r, i) => ({ id: r.name ?? String(i), polygon: r.polygon as Pt[] })) as GRoom[]).map((s, i) => ({ ...fitted.rooms[i]!, polygon: s.polygon })))
+    check = validatePlan(fitted)
+  }
   if (!check.ok) return { ok: false, error: `After fitting: ${check.problems[0]?.message ?? 'invalid'}` }
   const totalAfter = fitted.rooms.reduce((sum, r) => sum + polygonArea(r.polygon), 0)
   return {

@@ -13,9 +13,16 @@ export const LAYOUT_LIMITS = {
   maxAspect: 5,
 }
 
+/** agent-dev-88: usual area (m2) range by room kind. Defaults, NOT building-code values: tune them here.
+ *  The code fallback caps rooms at the upper end while another room is under its target, and layoutReport flags a room far above it. */
+export const SIZE_RANGE: Record<string, [number, number]> = {
+  majlis: [14, 60], living: [14, 60], dining: [9, 40], kitchen: [7, 30], bedroom: [9, 30], master_bedroom: [14, 40],
+  bathroom: [2.5, 12], guest_toilet: [1.8, 8], stairs: [4, 16], hall: [3, 40], maid_room: [6, 16], driver_room: [6, 16],
+}
+
 const SMALL = new Set(['bathroom', 'guest_toilet', 'store', 'dressing', 'laundry'])
 const FREE = new Set(['hall', 'corridor', 'stairs', 'stair_hall', 'guest_entrance'])
-const NEEDS_WINDOW = new Set(['majlis', 'living', 'family_living', 'dining', 'bedroom', 'master_bedroom', 'kitchen', 'maid_room', 'driver_room', 'office'])
+export const NEEDS_WINDOW = new Set(['majlis', 'living', 'family_living', 'dining', 'bedroom', 'master_bedroom', 'kitchen', 'maid_room', 'driver_room', 'office'])
 const norm = (k: string | undefined) => (k ?? 'room').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
 const box = (p: Pt[]) => {
   const xs = p.map((q) => q[0])
@@ -47,6 +54,10 @@ export function layoutReport(rooms: GRoom[], buildable: Pt[]): string | null {
     const min = small ? LAYOUT_LIMITS.minSideSmall : LAYOUT_LIMITS.minSideHabitable
     if (side < min) out.push(`${r.id} (${k}) is only ${side.toFixed(2)} m wide: make it at least ${min} m on its short side.`)
     else if (!small && side > 0 && long / side > LAYOUT_LIMITS.maxAspect) out.push(`${r.id} (${k}) is a long strip (${long.toFixed(1)} x ${side.toFixed(1)} m): make it less stretched.`)
+    // agent-dev-88: a room far above its usual area (a 200 m2 hall) is a layout problem the model can fix, not a fatal error
+    const range = SIZE_RANGE[k]
+    const ar = Math.abs(poly(r.polygon))
+    if (range && ar > range[1] * 1.25) out.push(`${r.id} (${k}) is ${ar.toFixed(0)} m2, much more than the usual ${range[1]} m2 for it: shrink it and give the space to the other rooms or a courtyard.`)
     if (rect && NEEDS_WINDOW.has(k)) {
       const touches =
         (Math.abs(b.x0 - site.x0) < T && d >= 1) || (Math.abs(b.x1 - site.x1) < T && d >= 1) || (Math.abs(b.z0 - site.z0) < T && w >= 1) || (Math.abs(b.z1 - site.z1) < T && w >= 1)

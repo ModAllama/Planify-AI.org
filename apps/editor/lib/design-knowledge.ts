@@ -23,7 +23,8 @@ export type RefLayout = {
 }
 
 const FALLBACK: Record<SkillName, string> = {
-  saudi_building_code: 'No verified code values are loaded. Do not state any value as "code". Working assumptions: 1.5 m free inside the lot, rooms at most 55% of the lot area.',
+  saudi_building_code:
+    'No verified code values are loaded. Do not state any value as "code". Working assumptions: 1.5 m free inside the lot, rooms at most 55% of the lot area. Custom defaults (not code): in a multi-floor house the maid room goes on an upper floor (or the roof) with a small bathroom beside it, and the laundry too when one is asked for; reception rooms (majlis, living, dining) and the driver room stay on the ground floor.',
   spatial_planning:
     'Guest zone (entrance, majlis) apart from bedrooms. One hall reaching every room. Kitchen next to dining. Each bedroom next to a bathroom. Rows of rooms with straight edges.',
 }

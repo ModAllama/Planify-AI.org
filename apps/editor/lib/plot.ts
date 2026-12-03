@@ -1,14 +1,17 @@
 // The plot (the site polygon) as the base of a design: setbacks per edge and the largest
 // building box that fits inside. Pure code, no scene access, so it can be tested alone.
-// SETBACK RULE (from the user, NOT verified against the official Saudi code): the front edge
-// (street) takes 5% of the street width, every other edge 2 m. Change the numbers here only.
+// SETBACKS (agent-dev-72): every edge has its OWN setback, 0 unless the user types one in the plot card. The old rule
+// (front 5% of street width, other edges 2 m; the user's own, NOT verified against the official Saudi code) is no longer
+// applied by code. The two constants stay only so the Saudi-code skill text and old callers can name them.
+import polygonClipping from 'polygon-clipping'
+
 export const SETBACK_FRONT_RATIO = 0.05
 export const SETBACK_OTHER_M = 2
 export const DEFAULT_STREET_WIDTH_M = 20
 export const MIN_BOX_M = 4
 
 export type Pt = [number, number]
-export type PlotInfo = { points: Pt[]; streetEdges: number[]; streetWidth: number }
+export type PlotInfo = { points: Pt[]; streetEdges: number[]; streetWidth: number; setbacks?: number[] }
 export type PlotBox = { minX: number; minZ: number; maxX: number; maxZ: number; width: number; depth: number }
 export type PlotResult = { ok: true; box: PlotBox; setbacks: number[]; area: number } | { ok: false; error: string }
 
@@ -22,10 +25,77 @@ export function polyArea(p: Pt[]): number {
   return Math.abs(s) / 2
 }
 
-/** Setback in metres for each edge i (point i to point i+1). */
-export function edgeSetbacks(n: number, streetEdges: number[], streetWidth: number): number[] {
-  const front = Math.round(SETBACK_FRONT_RATIO * streetWidth * 100) / 100
-  return Array.from({ length: n }, (_, i) => (streetEdges.includes(i) ? front : SETBACK_OTHER_M))
+/** Setback in metres for each edge i (point i to point i+1): the user's own numbers, 0 where none was typed. */
+export function edgeSetbacks(n: number, _streetEdges: number[], _streetWidth: number, explicit?: number[]): number[] {
+  return Array.from({ length: n }, (_, i) => {
+    const v = explicit?.[i]
+    return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(v, 100) : 0
+  })
+}
+
+const shoelace = (p: Pt[]): number => {
+  let s = 0
+  for (let i = 0; i < p.length; i++) {
+    const a = p[i] as Pt
+    const b = p[(i + 1) % p.length] as Pt
+    s += a[0] * b[1] - b[0] * a[1]
+  }
+  return s / 2
+}
+
+/**
+ * The plot after its setbacks, as a polygon that follows the real plot shape (slanted sides, concave plots).
+ * Each edge is moved inward by its own setback (mitred corners), then cut with the plot by polygon-clipping so a
+ * setback that overshoots is cleaned up. With no setbacks this is the plot itself: nothing is thrown away.
+ * Null when the setbacks leave nothing. When the cut leaves several pieces the largest is returned.
+ */
+export function buildablePolygon(plot: PlotInfo): Pt[] | null {
+  const pts = plot.points
+  const n = pts.length
+  if (n < 3) return null
+  const sb = edgeSetbacks(n, plot.streetEdges, plot.streetWidth, plot.setbacks)
+  if (sb.every((v) => v === 0)) return pts.map((p) => [p[0], p[1]] as Pt)
+  const sign = shoelace(pts) >= 0 ? 1 : -1
+  const line = (i: number) => {
+    const a = pts[i] as Pt
+    const b = pts[(i + 1) % n] as Pt
+    const dx = b[0] - a[0]
+    const dz = b[1] - a[1]
+    const len = Math.hypot(dx, dz) || 1
+    const nx = (sign > 0 ? -dz : dz) / len
+    const nz = (sign > 0 ? dx : -dx) / len
+    const d = sb[i] as number
+    return { p: [a[0] + nx * d, a[1] + nz * d] as Pt, d: [dx / len, dz / len] as Pt, n: [nx, nz] as Pt, off: d }
+  }
+  const lines = pts.map((_, i) => line(i))
+  const moved: Pt[] = pts.map((v, i) => {
+    const l0 = lines[(i + n - 1) % n]!
+    const l1 = lines[i]!
+    const cross = l0.d[0] * l1.d[1] - l0.d[1] * l1.d[0]
+    if (Math.abs(cross) < 1e-9) return [v[0] + l1.n[0] * l1.off, v[1] + l1.n[1] * l1.off] as Pt
+    const t = ((l1.p[0] - l0.p[0]) * l1.d[1] - (l1.p[1] - l0.p[1]) * l1.d[0]) / cross
+    return [l0.p[0] + l0.d[0] * t, l0.p[1] + l0.d[1] * t] as Pt
+  })
+  const ring = (p: Pt[]) => [...p.map((q) => [q[0], q[1]] as [number, number]), [p[0]![0], p[0]![1]] as [number, number]]
+  let out: ReturnType<typeof polygonClipping.intersection>
+  try {
+    out = polygonClipping.intersection([ring(pts)], [ring(moved)])
+  } catch {
+    return null
+  }
+  let best: Pt[] | null = null
+  let bestA = 1e-6
+  for (const poly of out) {
+    const outer = (poly[0] ?? []).slice(0, -1).map((q) => [q[0], q[1]] as Pt)
+    const a = polyArea(outer)
+    // An overshooting setback turns the moved polygon inside out; keep only pieces that really clear every edge by its setback.
+    const clears = outer.every((v) => pts.every((_, i) => segDist(v, pts[i] as Pt, pts[(i + 1) % n] as Pt) >= (sb[i] as number) - 1e-3))
+    if (outer.length >= 3 && clears && a > bestA) {
+      best = outer
+      bestA = a
+    }
+  }
+  return best
 }
 
 function segDist(p: Pt, a: Pt, b: Pt): number {

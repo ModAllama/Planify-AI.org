@@ -3,7 +3,7 @@
 // Uses the public core API: createZone (the editor's own room command) and the scene store.
 import { createZone, DEFAULT_LEVEL_HEIGHT, generateId, LevelNode, storeyInsertIndex, structureChangeBatch, useScene } from '@pascal-app/core'
 import { type Bounds, type FitReport, fitPlanToLot, type Plan } from './agent-plan'
-import { buildableBox, DEFAULT_STREET_WIDTH_M, edgeForSide, frontSide, frontSideIn, type OrientedFit, orientedFit, type PlotInfo, type PlotResult, turnPt } from './plot'
+import { buildablePolygon, buildableBox, DEFAULT_STREET_WIDTH_M, edgeForSide, frontSide, frontSideIn, type OrientedFit, orientedFit, type PlotInfo, type PlotResult, turnPt } from './plot'
 
 export type ApplyHandle = { steps: number; pastAfter: number; names: string[] }
 export type ApplyResult =
@@ -20,6 +20,7 @@ type AnyNodeLike = {
   level?: number
   polygon?: { points?: number[][] }
   streetEdges?: number[]
+  metadata?: Record<string, unknown>
   parentId?: string | null
 }
 
@@ -80,7 +81,47 @@ export function plotInfo(): (PlotInfo & { siteId: string }) | null {
     points: points.map((p) => [p[0] as number, p[1] as number] as [number, number]),
     streetEdges: (site.streetEdges ?? []).filter((i) => i < n),
     streetWidth,
+    setbacks: readSetbacks(site, n),
   }
+}
+
+/** Flag NEXT_PUBLIC_PLANIFY_POLY=0 goes back to the old behaviour (a rectangle inside the plot, no turning). */
+export const polyEnabled = (): boolean => process.env.NEXT_PUBLIC_PLANIFY_POLY !== '0'
+
+/** The per-edge setbacks the user typed (metres), kept on the site node's metadata. Dropped when the corner count changed since. */
+function readSetbacks(site: AnyNodeLike, n: number): number[] | undefined {
+  const v = site.metadata?.planifySetbacks
+  return Array.isArray(v) && v.length === n ? v.map((x) => (typeof x === 'number' && x > 0 ? x : 0)) : undefined
+}
+
+/** The plot after the setbacks, as a polygon that follows the real plot shape. Null without a site polygon or when the setbacks leave nothing. */
+export function plotPolygon(): [number, number][] | null {
+  const info = plotInfo()
+  return info ? buildablePolygon(info) : null
+}
+
+/** Sets one edge's setback (metres, 0 or empty clears it). Written to the site node, undoable with the editor's undo. */
+export function setEdgeSetback(edge: number, metres: number): void {
+  const nodes = useScene.getState().nodes as unknown as Record<string, AnyNodeLike>
+  const info = plotInfo()
+  if (!info) return
+  const site = nodes[info.siteId]
+  const n = info.points.length
+  const cur = readSetbacks(site as AnyNodeLike, n) ?? new Array<number>(n).fill(0)
+  const next = cur.slice()
+  next[edge] = Number.isFinite(metres) && metres > 0 ? Math.min(metres, 100) : 0
+  useScene.getState().updateNode(info.siteId as never, { metadata: { ...(site?.metadata ?? {}), planifySetbacks: next } } as never)
+}
+
+/** Marks an edge as an entrance. Single mode (default): it REPLACES the old one. Multi mode (explicit): added; the first stays the main entrance. */
+export function setEntrance(edge: number, multi: boolean): void {
+  const info = plotInfo()
+  if (!info) return
+  const cur = info.streetEdges
+  let next: number[]
+  if (multi) next = cur.includes(edge) ? cur.filter((e) => e !== edge) : [...cur, edge]
+  else next = cur.length === 1 && cur[0] === edge ? [] : [edge]
+  useScene.getState().updateNode(info.siteId as never, { streetEdges: next } as never)
 }
 
 /** The plot after setbacks and the largest building box inside it. Null when the scene has no site polygon. */
@@ -92,6 +133,7 @@ export function plotBuildable(): { info: PlotInfo & { siteId: string }; result: 
 /** The building box turned to follow the plot (angle 0 when turning does not help much). Null without a usable site polygon. */
 export function plotFit(): OrientedFit | null {
   const info = plotInfo()
+  if (info && polyEnabled() && buildablePolygon(info)) return null // no turning: the design runs on the polygon itself
   return info ? orientedFit(info) : null
 }
 
@@ -99,7 +141,7 @@ export function plotFit(): OrientedFit | null {
 export function designFront(): 'n' | 's' | 'e' | 'w' | null {
   const info = plotInfo()
   if (!info) return null
-  const fit = orientedFit(info)
+  const fit = polyEnabled() && buildablePolygon(info) ? null : orientedFit(info)
   return frontSideIn(info, fit?.angle ?? 0)
 }
 
@@ -119,6 +161,13 @@ export function previewFit(plan: Plan): FitPreview {
   const pb = plotBuildable()
   if (pb?.result.ok) {
     // A turned box: fit the plan in the turned frame (centred on the origin), then turn it and move it onto the plot.
+    const poly = polyEnabled() ? buildablePolygon(pb.info) : null
+    if (poly) {
+      // The design was made on the real plot polygon in plot coordinates (no turning): only check it against its bounding box.
+      const xs = poly.map((q) => q[0])
+      const zs = poly.map((q) => q[1])
+      return fitPlanToLot(plan, { minX: Math.min(...xs) - 1.5, maxX: Math.max(...xs) + 1.5, minZ: Math.min(...zs) - 1.5, maxZ: Math.max(...zs) + 1.5 }, { maxCoverage: 0.95 })
+    }
     const fit = orientedFit(pb.info)
     if (fit && fit.angle !== 0) {
       const hw = fit.width / 2 + 1.5
@@ -217,6 +266,6 @@ export function setFrontSide(side: 'n' | 's' | 'e' | 'w'): void {
   const info = plotInfo()
   if (!info) return
   const i = edgeForSide(info.points, side)
-  const next = [i, ...info.streetEdges.filter((e) => e !== i)]
+  const next = polyEnabled() ? [i] : [i, ...info.streetEdges.filter((e) => e !== i)]
   useScene.getState().updateNode(info.siteId as never, { streetEdges: next } as never)
 }

@@ -212,6 +212,18 @@ async function main() {
     check('duplicate zone ids and unknown zones are refused with a reason', st.level === 'done' && st.messages.some((m) => m.content.includes('unique')) && st.messages.some((m) => m.content.includes('does not exist')))
   }
 
+  // 8b. agent-dev-97: an unknown room kind is refused and points to list_elements
+  {
+    const { ctx } = mkCtx()
+    const g = goodModel()
+    let k = false
+    const st = await runDesign(ctx, async (req) => {
+      if (req.tools.some((t) => t.name === 'propose_rooms') && !k) { k = true; return call('propose_rooms', { rooms: [{ id: 'c', kind: 'cinema', zone: 'mid' }] }) }
+      return g(req)
+    })
+    check('unknown room kinds are refused and point to list_elements', st.level === 'done' && st.messages.some((m) => m.content.includes('unknown kind') && m.content.includes('list_elements')))
+  }
+
   // 9. angled and concave plots
   const PLOTS: Record<string, Pt[]> = {
     diamond: [[0, -14], [14, 0], [0, 14], [-14, 0]],

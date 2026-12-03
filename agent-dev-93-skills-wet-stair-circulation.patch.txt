@@ -1,0 +1,83 @@
+diff --git a/apps/editor/lib/design-skill-circulation.ts b/apps/editor/lib/design-skill-circulation.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-skill-circulation.ts
+@@ -0,0 +1,14 @@
++// Sanad skill: circulation (agent-dev-93). One technique: halls and movement inside the house. Plain text, edit freely.
++// Design CONVENTION, not the building code; the user can override anything. No backticks or ${.
++
++export const CIRCULATION_SKILL = `CIRCULATION SKILL (halls and movement)
++
++THE RULE OF THUMB: every room is reached from a hall or a living room, and no room is reached ONLY through another room. Halls stay as small as the doors allow.
++
++- One spine: a hall from the entrance area to the family zone, with the rooms hanging off it. Long branches waste area.
++- The family living room can BE the hall for the family side: bedroom doors open onto it and no corridor is needed there.
++- Keep the guest path and the family path separate: the guest path ends at the majlis, guest toilet and dining; the family path reaches everything else (the guest-flow skill has the details).
++- A corridor is a last resort for bedrooms that cannot open onto the living room; keep it short and put a window or a door at its end when possible.
++- On the upper floor the stair lands in a small landing hall; the upper rooms open from it (the upper-floor skill has the layout).
++- Check at the end: from the entrance, walk every path in your head. If any room needs passing through another private room, move a door or swap two rooms.
++`
+diff --git a/apps/editor/lib/design-skill-stair-hall.ts b/apps/editor/lib/design-skill-stair-hall.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-skill-stair-hall.ts
+@@ -0,0 +1,17 @@
++// Sanad skill: stair-hall (agent-dev-93). One technique: where the stair goes and which shape fits. Plain text, edit freely.
++// Design CONVENTION, not the building code; sizes are defaults, the user can override anything. No backticks or ${.
++
++export const STAIR_HALL_SKILL = `STAIR HALL SKILL (placement and shape)
++
++THE RULE OF THUMB: the stair belongs to the family circulation, near the middle of the house, and its shape follows the hall it gets.
++
++- Place the stair hall next to the family living room or the hall, so the family reaches the upper floor without crossing the guest side. Guests do not need the stair.
++- The stair hall is the SAME shape and place on every floor: the upper floor repeats it exactly (the code does this for you).
++- Shape follows the hall (list_elements has the fit defaults, set_stair_layout makes the choice):
++  a long narrow hall takes a straight flight along the longer side;
++  a compact hall takes a U (two parallel flights around a landing);
++  a square hall can take an L (two flights around a corner landing).
++- A stair hall near 3 by 4 (defaults, not code) fits a U comfortably; stretch one side for a straight flight.
++- The space under the lower flight is a free store; the user likes it used.
++- The stair shape is a design choice, never a code rule; the user can change it after the plan is drawn.
++`
+diff --git a/apps/editor/lib/design-skill-wet-stacking.ts b/apps/editor/lib/design-skill-wet-stacking.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-skill-wet-stacking.ts
+@@ -0,0 +1,14 @@
++// Sanad skill: wet-stacking (agent-dev-93). One technique: lining up the wet rooms. Plain text, edit freely.
++// Design CONVENTION, not the building code; the user can override anything. No backticks or ${.
++
++export const WET_STACKING_SKILL = `WET STACKING SKILL (plumbing walls, two floors)
++
++THE RULE OF THUMB: water is expensive to move. Every room with plumbing sits on a shared wet wall, and on two floors the wet rooms stack one over the other.
++
++- One wet wall per floor is the goal: kitchen, bathrooms, laundry and the guest toilet touch it or sit on it.
++- An upper bathroom goes directly over a lower bathroom, the kitchen or the laundry. A bathroom over the majlis or a bedroom means pipes through a dry room; avoid it.
++- The laundry sits next to a bathroom on the upper floor (his stated default when the house has an upper floor; he can override).
++- The maid room bathroom and the family bathrooms on the upper floor share one wall when the plan allows.
++- The guest toilet on the ground floor stacks under an upper bathroom when it can; it is the cheapest plumbing in the house.
++- Keep the kitchen sink wall on the same side as the nearest bathroom wall.
++`
+diff --git a/apps/editor/lib/design-skills.ts b/apps/editor/lib/design-skills.ts
+--- a/apps/editor/lib/design-skills.ts
++++ b/apps/editor/lib/design-skills.ts
+@@ -4,2 +4,3 @@
+ import { APARTMENT_SKILL } from './design-skill-apartment'
++import { CIRCULATION_SKILL } from './design-skill-circulation'
+ import { GUEST_FLOW_SKILL } from './design-skill-guest-flow'
+@@ -7,2 +8,4 @@ import { IRREGULAR_SKILL } from './design-skill-irregular'
+ import { PRIVATE_WING_SKILL } from './design-skill-private-wing'
++import { STAIR_HALL_SKILL } from './design-skill-stair-hall'
++import { WET_STACKING_SKILL } from './design-skill-wet-stacking'
+ import { VILLA_SKILL } from './design-skill-villa'
+@@ -18,2 +21,5 @@ export const SKILL_INDEX: SkillInfo[] = [
+   { name: 'private-wing', line: 'bedrooms, bathrooms and dressing rooms as the quiet wing' },
++  { name: 'wet-stacking', line: 'lining up kitchens, bathrooms and laundry on shared wet walls, stacked across floors' },
++  { name: 'stair-hall', line: 'where the stair hall goes and which stair shape (straight, L, U) fits it' },
++  { name: 'circulation', line: 'halls and movement: every room reachable, no room through a room' },
+ ]
+@@ -22,3 +28,3 @@ export const SKILL_INDEX: SkillInfo[] = [
+ export const SKILL_NAMES = ['villa', 'apartment'] as const
+-const SKILLS: Record<string, string> = { villa: VILLA_SKILL, apartment: APARTMENT_SKILL, irregular: IRREGULAR_SKILL, 'guest-flow': GUEST_FLOW_SKILL, 'private-wing': PRIVATE_WING_SKILL }
++const SKILLS: Record<string, string> = { villa: VILLA_SKILL, apartment: APARTMENT_SKILL, irregular: IRREGULAR_SKILL, 'guest-flow': GUEST_FLOW_SKILL, 'private-wing': PRIVATE_WING_SKILL, 'wet-stacking': WET_STACKING_SKILL, 'stair-hall': STAIR_HALL_SKILL, circulation: CIRCULATION_SKILL }
+ 

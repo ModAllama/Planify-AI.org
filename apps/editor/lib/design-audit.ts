@@ -1,5 +1,26 @@
-import { MAX_ROOM_AREA, MIN_ROOM_AREA } from './agent-plan'
+// TWO audits live here (merged in agent-dev-99 after 95 accidentally replaced the first):
+//   1. auditPlan/auditText (the older rect-based geometry_audit rule engine, kept verbatim): it measures a plan the
+//      model drew as rectangles and reports numbered errors for the model to repair. design-state.ts, design-agent.ts
+//      and design.test.ts use it.
+//   2. auditFloor (agent-dev-95/96): the geometry solver audit as a CODE stage after each floor verifies, on the model
+//      path and the fallback path alike:
+//      - sizes stay inside the logical ranges (design-layout SIZE_RANGE: tunable defaults, never code)
+//      - no overlaps (auto-fixed with the existing heal)
+//      - no voids: every part of the floor outline belongs to a room; on the upper floor the outline is the ground
+//        outline, so a floor never leaves an accidental gap against the floor below it
+//      - every room is reachable: from a street door on the ground floor, from the stair hall on an upper floor
+// All auditFloor fixes move WALLS (the same resize_room primitive the model uses, or a wall lengthened along its own
+// line), so shared walls stay shared and the plan stays valid for the editor. Whatever cannot be fixed cleanly is
+// reported, never forced.
+import polygonClipping from 'polygon-clipping'
+import { healOverlaps, MAX_ROOM_AREA, MIN_ROOM_AREA } from './agent-plan'
+import { connectRooms, planOpenings, type AccessSite } from './design-access'
+import { resizeRoom } from './design-edit'
+import { isRect, SIZE_RANGE } from './design-layout'
 import { MIN_SHARED, sharedWall } from './design-rules'
+import { area, bbox, simplifyRooms, type GRoom, type Pt } from './geometry-check'
+
+// ---------- 1. the rect-based plan audit (verbatim from before agent-dev-95) ----------
 
 // geometry_audit: a rule engine that checks the MATH of a floor plan. It never places or moves a
 // room. It only measures what the model drew and reports specific errors with numbers, so the model
@@ -162,4 +183,272 @@ export function auditText(r: AuditResult, limit = 10): string {
   const sorted = [...r.issues].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'hard' ? -1 : 1))
   const lines = sorted.slice(0, limit).map((i) => `- [${i.severity.toUpperCase()} ${i.code}] ${i.message}. Fix: ${i.fix}.`)
   return `Geometry audit: ${r.hard} hard error(s), ${r.soft} soft issue(s).\n${lines.join('\n')}${sorted.length > limit ? `\n(${sorted.length - limit} more)` : ''}`
+}
+
+// ---------- 2. the per-floor geometry audit stage (agent-dev-95/96) ----------
+
+export type FloorAuditIssue = { job: 'size' | 'overlap' | 'void' | 'reach'; room: string; detail: string; fixed: boolean }
+export type FloorAuditResult = { rooms: GRoom[]; issues: FloorAuditIssue[] }
+
+/** reversible flag: NEXT_PUBLIC_PLANIFY_AUDIT=0 switches the audit off */
+export const auditOff = (): boolean => typeof process !== 'undefined' && !!process.env && process.env.NEXT_PUBLIC_PLANIFY_AUDIT === '0'
+
+/** kinds that may absorb leftover area past their usual cap (a hall is a room, so the floor has no void) */
+const ABSORBING = new Set(['hall', 'corridor', 'guest_entrance', 'living', 'family_living'])
+/** the stair hall is fixed across floors: never grown, never shrunk, restored exactly at the end */
+const NEVER_GROW = new Set(['stairs'])
+
+type Ring = [number, number][]
+const ring = (p: Pt[]): Ring => p.map((q) => [q[0], q[1]] as [number, number])
+const unring = (r: Ring): Pt[] => (r.length > 1 && r[0]![0] === r[r.length - 1]![0] && r[0]![1] === r[r.length - 1]![1] ? r.slice(0, -1) : r) as Pt[]
+
+/** all leftover pieces of a minus b */
+function diffPieces(a: Pt[], b: Pt[][]): Pt[][] {
+  try {
+    const clips = b.filter((p) => p.length >= 3).map((p) => [ring(p)])
+    const res = (clips.length ? polygonClipping.difference([[ring(a)]], ...(clips as [Ring][])) : [[ring(a)]]) as number[][][][]
+    const out: Pt[][] = []
+    for (const poly of res) {
+      const r = unring((poly[0] ?? []) as Ring)
+      if (r.length >= 3 && area(r) >= 0.03) out.push(r)
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+function intersectAreaOf(a: Pt[], b: Pt[]): number {
+  try {
+    const res = polygonClipping.intersection([[ring(a)]], [[ring(b)]]) as number[][][][]
+    let t = 0
+    for (const poly of res) {
+      const r = unring((poly[0] ?? []) as Ring)
+      if (r.length >= 3) t += area(r)
+    }
+    return t
+  } catch {
+    return 0
+  }
+}
+
+const distToSeg = (p: Pt, a: Pt, b: Pt): number => {
+  const dx = b[0] - a[0]
+  const dz = b[1] - a[1]
+  const l2 = dx * dx + dz * dz
+  const t = l2 < 1e-12 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / l2))
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dz)
+}
+
+/** how much of a's boundary runs along b's boundary (sampled, metres) */
+function sharedLength(a: Pt[], b: Pt[]): number {
+  let len = 0
+  for (let i = 0; i < a.length; i++) {
+    const p = a[i]!
+    const q = a[(i + 1) % a.length]!
+    const edge = Math.hypot(q[0] - p[0], q[1] - p[1])
+    const n = Math.max(1, Math.ceil(edge / 0.25))
+    for (let k = 0; k < n; k++) {
+      const s: Pt = [p[0] + ((q[0] - p[0]) * (k + 0.5)) / n, p[1] + ((q[1] - p[1]) * (k + 0.5)) / n]
+      let best = Infinity
+      for (let j = 0; j < b.length; j++) best = Math.min(best, distToSeg(s, b[j]!, b[(j + 1) % b.length]!))
+      if (best < 0.08) len += edge / n
+    }
+  }
+  return len
+}
+
+const rangeOf = (r: GRoom): [number, number] | undefined => (r.kind ? SIZE_RANGE[r.kind] : undefined)
+const centroid = (p: Pt[]): Pt => [p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length]
+
+type Side = 'n' | 's' | 'e' | 'w'
+
+/** the side of the room that faces a point outside it */
+function sideToward(r: GRoom, c: Pt): Side {
+  const b = bbox(r.polygon)
+  const dw = b.minX - c[0]
+  const de = c[0] - b.maxX
+  const dn = b.minZ - c[1]
+  const ds = c[1] - b.maxZ
+  const m = Math.max(dw, de, dn, ds)
+  return m === dw ? 'w' : m === de ? 'e' : m === dn ? 'n' : 's'
+}
+
+/** move one wall by delta; keeps shared walls shared. Returns the fresh rooms or null. */
+function moveWall(rooms: GRoom[], id: string, side: Side, delta: number): GRoom[] | null {
+  const fixed = rooms.filter((r) => NEVER_GROW.has(r.kind ?? '')).map((r) => ({ id: r.id, polygon: r.polygon }))
+  const ed = resizeRoom(rooms, { id, side, delta: Math.round(delta * 100) / 100 })
+  if ('error' in ed) return null
+  const out = ed.rooms as GRoom[]
+  // a wall move must never shift a fixed room (the stair hall repeats exactly on every floor)
+  for (const f of fixed) {
+    const now = out.find((r) => r.id === f.id)
+    if (!now) return null
+    if (now.polygon.length !== f.polygon.length || now.polygon.some((q, i) => Math.hypot(q[0] - f.polygon[i]![0], q[1] - f.polygon[i]![1]) > 1e-9)) return null
+  }
+  return out
+}
+
+export function auditFloor(roomsIn: GRoom[], outline: Pt[], opts: { site?: AccessSite; upper?: boolean } = {}): FloorAuditResult {
+  const issues: FloorAuditIssue[] = []
+  let rooms = roomsIn.map((r) => ({ ...r, polygon: r.polygon.map((p) => [...p] as Pt) }))
+  if (outline.length < 3 || !rooms.length) return { rooms, issues }
+
+  // job 2: overlaps auto-fixed
+  const overlapBefore = rooms.reduce((t, r, i) => t + rooms.slice(i + 1).reduce((s, o) => s + intersectAreaOf(r.polygon, o.polygon), 0), 0)
+  if (overlapBefore > 0.01) {
+    rooms = healOverlaps(rooms) as GRoom[]
+    const after = rooms.reduce((t, r, i) => t + rooms.slice(i + 1).reduce((s, o) => s + intersectAreaOf(r.polygon, o.polygon), 0), 0)
+    issues.push({ job: 'overlap', room: '-', detail: `${overlapBefore.toFixed(1)} m2 overlapping`, fixed: after < overlapBefore - 0.005 })
+  }
+
+  // wall moves are only safe on an all-rectangle plan: on slanted or rotated rooms a moved corner kinks the
+  // neighbour's slanted wall. There the audit heals overlaps and reports, and leaves geometry to the model/packer.
+  const allRect = rooms.every((r) => isRect(r.polygon))
+
+  // job 1: sizes inside the logical ranges. An oversized room pulls one wall in; the neighbour on that wall gets the strip.
+  for (let i = 0; i < rooms.length && allRect; i++) {
+    const r = rooms[i]!
+    const rg = rangeOf(r)
+    if (!rg || ABSORBING.has(r.kind ?? '') || NEVER_GROW.has(r.kind ?? '')) continue
+    const a0 = area(r.polygon)
+    if (a0 <= rg[1] * 1.1) {
+      if (a0 < rg[0] * 0.9) issues.push({ job: 'size', room: r.id, detail: `${a0.toFixed(1)} m2 under the usual ${rg[0]} m2`, fixed: false })
+      continue
+    }
+    for (let k = 0; k < 4; k++) {
+      const cur = rooms[i]!
+      const excess = area(cur.polygon) - rg[1]
+      if (excess <= 0.05) break
+      const b = bbox(cur.polygon)
+      const w = b.maxX - b.minX
+      const d = b.maxZ - b.minZ
+      // the side with the longest shared edge with a neighbour
+      let bestSide: Side = 'n'
+      let bestShared = -1
+      for (const side of ['n', 's', 'e', 'w'] as Side[]) {
+        const stripBox: Pt[] =
+          side === 'n' ? [[b.minX, b.minZ], [b.maxX, b.minZ], [b.maxX, b.minZ + 0.5], [b.minX, b.minZ + 0.5]]
+          : side === 's' ? [[b.minX, b.maxZ - 0.5], [b.maxX, b.maxZ - 0.5], [b.maxX, b.maxZ], [b.minX, b.maxZ]]
+          : side === 'w' ? [[b.minX, b.minZ], [b.minX + 0.5, b.minZ], [b.minX + 0.5, b.maxZ], [b.minX, b.maxZ]]
+          : [[b.maxX - 0.5, b.minZ], [b.maxX, b.minZ], [b.maxX, b.maxZ], [b.maxX - 0.5, b.maxZ]]
+        let shared = 0
+        for (const o of rooms) if (o.id !== cur.id) shared = Math.max(shared, sharedLength(stripBox, o.polygon))
+        if (shared > bestShared) { bestShared = shared; bestSide = side }
+      }
+      const edgeLen = bestSide === 'n' || bestSide === 's' ? w : d
+      const perp = bestSide === 'n' || bestSide === 's' ? d : w
+      const depth = Math.max(0.15, Math.min(excess / Math.max(0.5, edgeLen), 0.3 * perp))
+      // a shrink must hand the strip to the neighbour; if it would open a void instead, keep the room oversized and report
+      const voidBefore = diffPieces(outline, rooms.map((x) => x.polygon)).reduce((t2, p2) => t2 + area(p2), 0)
+      const next = moveWall(rooms, cur.id, bestSide, -depth)
+      if (!next) break
+      const voidAfter = diffPieces(outline, next.map((x) => x.polygon)).reduce((t2, p2) => t2 + area(p2), 0)
+      if (voidAfter > voidBefore + 0.05) break
+      rooms = next
+    }
+    issues.push({ job: 'size', room: r.id, detail: `${a0.toFixed(1)} m2 over the usual ${rg[1]} m2`, fixed: area(rooms[i]!.polygon) <= rg[1] * 1.1 + 0.05 })
+  }
+
+  if (!allRect) {
+    for (const r of rooms) {
+      const rg = rangeOf(r)
+      if (!rg || ABSORBING.has(r.kind ?? '') || NEVER_GROW.has(r.kind ?? '')) continue
+      const a = area(r.polygon)
+      if (a > rg[1] * 1.1) issues.push({ job: 'size', room: r.id, detail: `${a.toFixed(1)} m2 over the usual ${rg[1]} m2 (slanted plan, left for the model)`, fixed: false })
+    }
+  }
+
+  // job 3: no voids. A leftover piece is filled ONLY in the clean case: exactly one adjacent room, the piece
+  // spans that room's whole facing wall, and the wall can move straight across the piece (rect extension). Anything
+  // else is reported and left for the packer or the model, never forced into broken geometry.
+  for (let iter = 0; iter < 6 && allRect; iter++) {
+    const voids = diffPieces(outline, rooms.map((r) => r.polygon))
+    if (!voids.length) break
+    let progressed = false
+    for (const piece of voids) {
+      const pa = area(piece)
+      const c = centroid(piece)
+      const scored = rooms
+        .filter((r) => !NEVER_GROW.has(r.kind ?? ''))
+        .map((r) => ({ r, shared: sharedLength(piece, r.polygon) }))
+        .filter((x) => x.shared > 0.15)
+        .sort((p, q) => q.shared - p.shared)
+      if (scored.length !== 1) continue // several neighbours: splitting a void safely is the packer's job, report it
+      const pick = scored[0]!.r
+      if (!isRect(pick.polygon) || piece.length > 5) continue
+      const pb = bbox(piece)
+      const rb = bbox(pick.polygon)
+      const side = sideToward(pick, c)
+      // the piece must span the room's full facing wall (else the wall move eats the room next to the piece)
+      const wallSpan = side === 'n' || side === 's' ? rb.maxX - rb.minX : rb.maxZ - rb.minZ
+      const pieceSpan = side === 'n' || side === 's' ? pb.maxX - pb.minX : pb.maxZ - pb.minZ
+      if (Math.abs(pieceSpan - wallSpan) > 0.3 || scored[0]!.shared < wallSpan - 0.3) continue
+      // move the wall across the piece, but never past the room's usual cap: a partial fill is reported, an oversized room is worse
+      let depth = side === 'n' || side === 's' ? pb.maxZ - pb.minZ : pb.maxX - pb.minX
+      const rg = rangeOf(pick)
+      const cap = rg ? rg[1] * 1.1 : area(pick.polygon) + 40
+      const head = cap - area(pick.polygon)
+      if (head <= 0.5) continue
+      if (pa > head) depth = Math.max(0.15, depth * (head / pa))
+      const before = area(pick.polygon)
+      const next = moveWall(rooms, pick.id, side, depth)
+      if (next) {
+        const gained = area(next.find((x) => x.id === pick.id)!.polygon) - before
+        if (gained > 0.03) {
+          rooms = next
+          issues.push({ job: 'void', room: pick.id, detail: `${gained.toFixed(1)} m2 of empty floor added`, fixed: true })
+          progressed = true
+        }
+      }
+    }
+    if (!progressed) break
+  }
+  const leftover = diffPieces(outline, rooms.map((r) => r.polygon)).reduce((t, p) => t + area(p), 0)
+  if (leftover > Math.max(0.5, area(outline) * 0.005)) issues.push({ job: 'void', room: '-', detail: `${leftover.toFixed(1)} m2 of the floor is still empty`, fixed: false })
+  // hygiene, only where needed: simplify rooms that exceed the editor's 12-point limit, and heal only real overlaps
+  // (an unneeded heal/simplify pass can move a wall and open the very void this stage exists to close)
+  if (rooms.some((r) => r.polygon.length > 12)) rooms = simplifyRooms(rooms, 0.02, 12)
+  const razor = rooms.reduce((t, r, i) => t + rooms.slice(i + 1).reduce((s2, o) => s2 + intersectAreaOf(r.polygon, o.polygon), 0), 0)
+  if (razor > 0.01) rooms = healOverlaps(rooms) as GRoom[]
+  // the fixed stair hall never moves: restore its exact polygon and trim anything that grew into it
+  for (const r of rooms) {
+    if (!NEVER_GROW.has(r.kind ?? '')) continue
+    const orig = roomsIn.find((x) => x.id === r.id)
+    if (!orig) continue
+    r.polygon = orig.polygon.map((q) => [...q] as Pt)
+    for (const o of rooms) {
+      if (o.id === r.id || NEVER_GROW.has(o.kind ?? '')) continue
+      if (intersectAreaOf(o.polygon, r.polygon) > 0.01) {
+        const cut = diffPieces(o.polygon, [r.polygon])
+        if (cut.length === 1 && area(cut[0]!) >= 1) o.polygon = cut[0]!
+      }
+    }
+  }
+
+  // job 4: reachability. Runs last, on the final geometry of jobs 1-3. The stair hall is fixed, so it is never the
+  // growth anchor and never cut; a room only it could connect is reported instead.
+  if (opts.site) {
+    const up = { upper: !!opts.upper }
+    const before = planOpenings(rooms, opts.site, up)
+    let after = before
+    if (before.unreachable.length) {
+      const grown = connectRooms(rooms, opts.site, up)
+      if (grown !== rooms) {
+        const rep2 = planOpenings(grown, opts.site, up)
+        for (const u of before.unreachable) {
+          if (!rep2.unreachable.some((v) => v.id === u.id)) {
+            issues.push({ job: 'reach', room: u.id, detail: 'had no way in; a shared wall was lengthened until a door fits', fixed: true })
+          }
+        }
+        rooms = grown
+        after = rep2
+      }
+    }
+    for (const u of after.unreachable) {
+      issues.push({ job: 'reach', room: u.id, detail: opts.upper ? 'no way in from the stairs' : 'no way in from the entrance', fixed: false })
+    }
+    for (const n of after.notes) issues.push({ job: 'reach', room: '-', detail: n, fixed: false })
+  }
+  return { rooms, issues }
 }

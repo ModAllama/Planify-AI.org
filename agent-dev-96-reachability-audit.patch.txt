@@ -1,0 +1,359 @@
+diff --git a/apps/editor/lib/design-access.ts b/apps/editor/lib/design-access.ts
+--- a/apps/editor/lib/design-access.ts
++++ b/apps/editor/lib/design-access.ts
+@@ -253,2 +253,101 @@ export function planOpenings(rooms: GRoom[], site: AccessSite, opts: { upper?: b
+  *  sliver from the neighbour. Layouts that already pass planOpenings are returned untouched. Ground floor only. */
++/** rooms whose polygon must never be changed by an access fix (the stair hall repeats exactly on every floor) */
++const FIXED_KIND = new Set(['stairs'])
++
++const polyAreaOf = (r: Pt[]) => Math.abs(r.reduce((s2, p, k) => { const q = r[(k + 1) % r.length]!; return s2 + p[0] * q[1] - q[0] * p[1] }, 0) / 2)
++
++/** agent-dev-96: shared growth core of connectHall/connectRooms. Lengthen the wall the anchor shares with `other`
++ *  along the boundary line until a door fits, taking the wedge out of the neighbour (or of the rooms the moved
++ *  corner sweeps). Returns the fresh rooms, or null when no clean growth exists. A fixed room (stairs) is never
++ *  grown and never cut: a trial that touches one is rejected. */
++function tryGrowPair(out: GRoom[], site: AccessSite, anchor: GRoom, other: GRoom, s: Shared): GRoom[] | null {
++  // grow the anchor vertex at the end of the shared segment along the boundary line. Whether the wedge really comes
++  // out of the neighbour (and not a third room or the open site) is checked after the fact.
++  const he = s.a === anchor.id ? s.edgeA : s.edgeB
++  const h0 = anchor.polygon[he]!
++  const h1 = anchor.polygon[(he + 1) % anchor.polygon.length]!
++  const L = len(h0, h1)
++  const u: Pt = [(h1[0] - h0[0]) / L, (h1[1] - h0[1]) / L]
++  const midT = s.t * L
++  const sLo = midT - s.length / 2
++  const sHi = midT + s.length / 2
++  const growHigh = Math.abs(L - sHi) < 0.06
++  const growLow = Math.abs(sLo) < 0.06
++  if (!growHigh && !growLow) return null
++  const need = MIN_DOOR_WALL + 0.15 - s.length
++  const vi = growHigh ? (he + 1) % anchor.polygon.length : he
++  const dir = growHigh ? 1 : -1
++  // strategy A, T-junction: the neighbour's edge continues past the anchor's corner, so growing only the anchor's
++  // vertex lengthens the shared wall and the wedge comes out of the neighbour alone
++  const oe = s.a === anchor.id ? s.edgeB : s.edgeA
++  const o0 = other.polygon[oe]!
++  const o1 = other.polygon[(oe + 1) % other.polygon.length]!
++  const ot0 = (o0[0] - h0[0]) * u[0] + (o0[1] - h0[1]) * u[1]
++  const ot1 = (o1[0] - h0[0]) * u[0] + (o1[1] - h0[1]) * u[1]
++  const otherContinues = growHigh ? Math.max(ot0, ot1) > sHi + need - 0.06 : Math.min(ot0, ot1) < sLo - need + 0.06
++  let next: GRoom[] | null = null
++  if (otherContinues) {
++    const grown: GRoom = { ...anchor, polygon: anchor.polygon.map((p) => [p[0], p[1]] as Pt) }
++    grown.polygon[vi] = [grown.polygon[vi]![0] + u[0] * dir * need, grown.polygon[vi]![1] + u[1] * dir * need]
++    if (!out.some((r) => r.id !== anchor.id && r.id !== other.id && intersectionArea(r.polygon, grown.polygon) > 0.01)) {
++      try {
++        const res = polygonClipping.difference([[other.polygon.map((p) => [p[0], p[1]] as [number, number])]], [[grown.polygon.map((p) => [p[0], p[1]] as [number, number])]])
++        let bestP: Pt[] | null = null
++        let bestA = 0
++        for (const poly of res) {
++          const r = (poly[0] ?? []).slice(0, -1) as Pt[]
++          const a = r.length >= 3 ? polyAreaOf(r) : 0
++          if (a > bestA) { bestA = a; bestP = r }
++        }
++        if (bestP && bestA >= 4) next = out.map((r) => (r.id === anchor.id ? grown : r.id === other.id ? { ...other, polygon: bestP! } : r))
++      } catch {
++        /* try strategy B */
++      }
++    }
++  }
++  if (!next) {
++    // strategy B, full overlap on a slanted corner: both edges coincide end to end, so move the coincident corner
++    // of BOTH rooms along the boundary line; the wedge this sweeps is taken back from whatever rooms it lands in
++    const corner = anchor.polygon[vi]!
++    const ovi = other.polygon.findIndex((p) => Math.hypot(p[0] - corner[0], p[1] - corner[1]) < 0.06)
++    if (ovi >= 0) {
++      const grownA: GRoom = { ...anchor, polygon: anchor.polygon.map((p) => [p[0], p[1]] as Pt) }
++      grownA.polygon[vi] = [corner[0] + u[0] * dir * need, corner[1] + u[1] * dir * need]
++      const grownO: GRoom = { ...other, polygon: other.polygon.map((p) => [p[0], p[1]] as Pt) }
++      grownO.polygon[ovi] = [corner[0] + u[0] * dir * need, corner[1] + u[1] * dir * need]
++      if (
++        intersectionArea(grownA.polygon, site.buildable) >= polyAreaOf(grownA.polygon) - 0.02 &&
++        intersectionArea(grownO.polygon, site.buildable) >= polyAreaOf(grownO.polygon) - 0.02 &&
++        intersectionArea(grownA.polygon, grownO.polygon) <= 0.01
++      ) {
++        const rings = [[grownA.polygon.map((p) => [p[0], p[1]] as [number, number])], [grownO.polygon.map((p) => [p[0], p[1]] as [number, number])]]
++        const trial = out.map((r) => (r.id === anchor.id ? grownA : r.id === other.id ? grownO : { ...r, polygon: r.polygon.map((p) => [p[0], p[1]] as Pt) }))
++        let bad = false
++        for (const r of trial) {
++          if (r.id === anchor.id || r.id === other.id) continue
++          if (intersectionArea(r.polygon, grownA.polygon) < 0.01 && intersectionArea(r.polygon, grownO.polygon) < 0.01) continue
++          if (FIXED_KIND.has(norm(r.kind))) { bad = true; break } // a fixed room is never cut
++          try {
++            const res = polygonClipping.difference([[r.polygon.map((p) => [p[0], p[1]] as [number, number])]], rings)
++            let bp: Pt[] | null = null
++            let ba = 0
++            for (const poly of res) {
++              const rr = (poly[0] ?? []).slice(0, -1) as Pt[]
++              const a = rr.length >= 3 ? polyAreaOf(rr) : 0
++              if (a > ba) { ba = a; bp = rr }
++            }
++            if (!bp || ba < 4 || polyAreaOf(r.polygon) - ba > 2) { bad = true; break }
++            r.polygon = bp
++          } catch { bad = true; break }
++        }
++        if (!bad) next = trial
++      }
++    }
++  }
++  if (!next) return null
++  // keep the change only when the shared wall really fits a door now
++  const now = sharedWalls(next).filter((q) => (q.a === anchor.id && q.b === other.id) || (q.b === anchor.id && q.a === other.id)).reduce((m, q) => Math.max(m, q.length), 0)
++  return now >= MIN_DOOR_WALL ? next : null
++}
++
+ export function connectHall(rooms: GRoom[], site: AccessSite): GRoom[] {
+@@ -272,91 +371,6 @@ export function connectHall(rooms: GRoom[], site: AccessSite): GRoom[] {
+     candidates.sort((a, b) => b.s.length - a.s.length)
+-    const polyArea = (r: Pt[]) => Math.abs(r.reduce((s2, p, k) => { const q = r[(k + 1) % r.length]!; return s2 + p[0] * q[1] - q[0] * p[1] }, 0) / 2)
+     let grew = false
+     for (const { s, other } of candidates) {
+-      // grow the hall vertex at the end of the shared segment along the boundary line. Whether the wedge really comes
+-      // out of the neighbour (and not a third room or the open site) is checked after the fact.
+-      const he = s.a === hall.id ? s.edgeA : s.edgeB
+-      const h0 = hall.polygon[he]!
+-      const h1 = hall.polygon[(he + 1) % hall.polygon.length]!
+-      const L = len(h0, h1)
+-      const u: Pt = [(h1[0] - h0[0]) / L, (h1[1] - h0[1]) / L]
+-      const midT = s.t * L
+-      const sLo = midT - s.length / 2
+-      const sHi = midT + s.length / 2
+-      const growHigh = Math.abs(L - sHi) < 0.06
+-      const growLow = Math.abs(sLo) < 0.06
+-      if (!growHigh && !growLow) continue
+-      const need = MIN_DOOR_WALL + 0.15 - s.length
+-      const vi = growHigh ? (he + 1) % hall.polygon.length : he
+-      const dir = growHigh ? 1 : -1
+-      // strategy A, T-junction: the neighbour's edge continues past the hall's corner, so growing only the hall's
+-      // vertex lengthens the shared wall and the wedge comes out of the neighbour alone
+-      const oe = s.a === hall.id ? s.edgeB : s.edgeA
+-      const o0 = other.polygon[oe]!
+-      const o1 = other.polygon[(oe + 1) % other.polygon.length]!
+-      const ot0 = (o0[0] - h0[0]) * u[0] + (o0[1] - h0[1]) * u[1]
+-      const ot1 = (o1[0] - h0[0]) * u[0] + (o1[1] - h0[1]) * u[1]
+-      const otherContinues = growHigh ? Math.max(ot0, ot1) > sHi + need - 0.06 : Math.min(ot0, ot1) < sLo - need + 0.06
+-      let next: GRoom[] | null = null
+-      if (otherContinues) {
+-        const grown: GRoom = { ...hall, polygon: hall.polygon.map((p) => [p[0], p[1]] as Pt) }
+-        grown.polygon[vi] = [grown.polygon[vi]![0] + u[0] * dir * need, grown.polygon[vi]![1] + u[1] * dir * need]
+-        if (!out.some((r) => r.id !== hall.id && r.id !== other.id && intersectionArea(r.polygon, grown.polygon) > 0.01)) {
+-          try {
+-            const res = polygonClipping.difference([[other.polygon.map((p) => [p[0], p[1]] as [number, number])]], [[grown.polygon.map((p) => [p[0], p[1]] as [number, number])]])
+-            let bestP: Pt[] | null = null
+-            let bestA = 0
+-            for (const poly of res) {
+-              const r = (poly[0] ?? []).slice(0, -1) as Pt[]
+-              const a = r.length >= 3 ? polyArea(r) : 0
+-              if (a > bestA) { bestA = a; bestP = r }
+-            }
+-            if (bestP && bestA >= 4) next = out.map((r) => (r.id === hall.id ? grown : r.id === other.id ? { ...other, polygon: bestP! } : r))
+-          } catch {
+-            /* try strategy B */
+-          }
+-        }
+-      }
+-      if (!next) {
+-        // strategy B, full overlap on a slanted corner: both edges coincide end to end, so move the coincident corner
+-        // of BOTH rooms along the boundary line; the wedge this sweeps is taken back from whatever rooms it lands in
+-        const corner = hall.polygon[vi]!
+-        const ovi = other.polygon.findIndex((p) => Math.hypot(p[0] - corner[0], p[1] - corner[1]) < 0.06)
+-        if (ovi >= 0) {
+-          const grownH: GRoom = { ...hall, polygon: hall.polygon.map((p) => [p[0], p[1]] as Pt) }
+-          grownH.polygon[vi] = [corner[0] + u[0] * dir * need, corner[1] + u[1] * dir * need]
+-          const grownO: GRoom = { ...other, polygon: other.polygon.map((p) => [p[0], p[1]] as Pt) }
+-          grownO.polygon[ovi] = [corner[0] + u[0] * dir * need, corner[1] + u[1] * dir * need]
+-          if (
+-            intersectionArea(grownH.polygon, site.buildable) >= polyArea(grownH.polygon) - 0.02 &&
+-            intersectionArea(grownO.polygon, site.buildable) >= polyArea(grownO.polygon) - 0.02 &&
+-            intersectionArea(grownH.polygon, grownO.polygon) <= 0.01
+-          ) {
+-            const rings = [[grownH.polygon.map((p) => [p[0], p[1]] as [number, number])], [grownO.polygon.map((p) => [p[0], p[1]] as [number, number])]]
+-            const trial = out.map((r) => (r.id === hall.id ? grownH : r.id === other.id ? grownO : { ...r, polygon: r.polygon.map((p) => [p[0], p[1]] as Pt) }))
+-            let bad = false
+-            for (const r of trial) {
+-              if (r.id === hall.id || r.id === other.id) continue
+-              if (intersectionArea(r.polygon, grownH.polygon) < 0.01 && intersectionArea(r.polygon, grownO.polygon) < 0.01) continue
+-              try {
+-                const res = polygonClipping.difference([[r.polygon.map((p) => [p[0], p[1]] as [number, number])]], rings)
+-                let bp: Pt[] | null = null
+-                let ba = 0
+-                for (const poly of res) {
+-                  const rr = (poly[0] ?? []).slice(0, -1) as Pt[]
+-                  const a = rr.length >= 3 ? polyArea(rr) : 0
+-                  if (a > ba) { ba = a; bp = rr }
+-                }
+-                if (!bp || ba < 4 || polyArea(r.polygon) - ba > 2) { bad = true; break }
+-                r.polygon = bp
+-              } catch { bad = true; break }
+-            }
+-            if (!bad) next = trial
+-          }
+-        }
+-      }
++      const next = tryGrowPair(out, site, hall, other, s)
+       if (!next) continue
+-      // keep the change only when the shared wall really fits a door now
+-      const now = sharedWalls(next).filter((q) => (q.a === hall.id && q.b === other.id) || (q.b === hall.id && q.a === other.id)).reduce((m, q) => Math.max(m, q.length), 0)
+-      if (now < MIN_DOOR_WALL) continue
+       out = next
+@@ -370,2 +384,41 @@ export function connectHall(rooms: GRoom[], site: AccessSite): GRoom[] {
+ 
++/** agent-dev-96: general access heal for the geometry audit (job 4). Where connectHall only grows the hall on the
++ *  ground floor, this works from ANY reachable connecting room (hall, corridor, living, dining, kitchen, majlis),
++ *  on any floor: on an upper floor the way in is the stair hall, and the stair hall itself is never grown or cut.
++ *  A growth is kept only when it really connects at least one more room. Rooms it cannot help are left for the report. */
++export function connectRooms(rooms: GRoom[], site: AccessSite, opts: { upper?: boolean } = {}): GRoom[] {
++  let out = rooms
++  for (let attempt = 0; attempt < 4; attempt++) {
++    const rep = planOpenings(out, site, opts)
++    if (!rep.unreachable.length) return out
++    const unre = new Set(rep.unreachable.map((u) => u.id))
++    const byId = new Map(out.map((r) => [r.id, r]))
++    const candidates: { s: Shared; anchor: GRoom; other: GRoom }[] = []
++    for (const s of sharedWalls(out)) {
++      if (s.length <= 0.05 || s.length >= MIN_DOOR_WALL) continue
++      for (const [vId, uId] of [[s.a, s.b], [s.b, s.a]] as [string, string][]) {
++        if (unre.has(vId) || !unre.has(uId)) continue // anchor reachable, other unreachable
++        const v = byId.get(vId)!
++        const u = byId.get(uId)!
++        if (!PASSABLE.has(norm(v.kind))) continue // a door is only walked from a connecting room
++        if (FIXED_KIND.has(norm(v.kind)) || FIXED_KIND.has(norm(u.kind))) continue // the stair hall never moves
++        if (groupOf(vId) !== groupOf(uId)) continue // no door between the two villas of a twin
++        candidates.push({ s, anchor: v, other: u })
++      }
++    }
++    candidates.sort((x, y) => y.s.length - x.s.length)
++    let next: GRoom[] | null = null
++    for (const c of candidates) {
++      const trial = tryGrowPair(out, site, c.anchor, c.other, c.s)
++      if (!trial) continue
++      // keep the change only when it really connects at least one more room
++      if (planOpenings(trial, site, opts).unreachable.length < rep.unreachable.length) next = trial
++      if (next) break
++    }
++    if (!next) return out
++    out = next
++  }
++  return out
++}
++
+ /** The finding for the model: rooms with no way in, and what to change. null when every room can be reached. */
+diff --git a/apps/editor/lib/design-audit.selftest.ts b/apps/editor/lib/design-audit.selftest.ts
+--- a/apps/editor/lib/design-audit.selftest.ts
++++ b/apps/editor/lib/design-audit.selftest.ts
+@@ -1,2 +1,3 @@
+-// Selftest (agent-dev-95): the geometry audit fixes sizes, overlaps and voids by code.
++// Selftest (agent-dev-95, extended in agent-dev-96): the geometry audit fixes sizes, overlaps, voids and access by code.
++import { planOpenings } from './design-access'
+ import { auditFloor } from './design-audit'
+@@ -92,2 +93,40 @@ const pointIn = (poly: Pt[], p: Pt) => {
+ }
++
++// 5. ground floor: a bedroom whose only wall to the hall is 1 m (no door fits) gets connected by lengthening the wall
++{
++  const outline: Pt[] = [[0, 0], [7, 0], [7, 6], [0, 6]]
++  const site = { buildable: outline, frontEdge: 0 }
++  const rooms: GRoom[] = [
++    { id: 'hall', kind: 'hall', polygon: [[0, 0], [4, 0], [4, 2], [0, 2]] },
++    { id: 'bedA', kind: 'bedroom', polygon: [[0, 2], [3, 2], [3, 6], [0, 6]] },
++    { id: 'bedB', kind: 'bedroom', polygon: [[3, 2], [7, 2], [7, 6], [3, 6]] },
++    // x4..7 z0..2 is a void shared by hall and bedB: reported by job 3, not forced
++  ]
++  const r = auditFloor(rooms, outline, { site })
++  t('reach: the walled-off bedroom is connected', r.issues.some((i) => i.job === 'reach' && i.room === 'bedB' && i.fixed), r.issues)
++  t('reach: every room can be walked into after the fix', planOpenings(r.rooms, site).unreachable.length === 0, planOpenings(r.rooms, site).unreachable)
++  const h = r.rooms.find((x) => x.id === 'hall')!
++  t('reach: the hall grew along the boundary to make the door wall', area(h.polygon) > 8, area(h.polygon))
++  t('reach: the two-neighbour void is still reported, not forced', r.issues.some((i) => i.job === 'void' && !i.fixed), r.issues)
++}
++
++// 6. upper floor: a bedroom at the outer corner with 1 m of wall to the landing cannot be connected without moving
++//    the fixed stairs or leaving the outline, so it is reported and the stairs are untouched
++{
++  const outline: Pt[] = [[0, 0], [8, 0], [8, 8], [0, 8]]
++  const site = { buildable: outline, frontEdge: 0 }
++  const stairsPoly: Pt[] = [[0, 0], [3, 0], [3, 4], [0, 4]]
++  const rooms: GRoom[] = [
++    { id: 'stairs', kind: 'stairs', polygon: stairsPoly.map((p) => [...p] as Pt) },
++    { id: 'hall', kind: 'hall', polygon: [[3, 0], [8, 0], [8, 4], [3, 4]] },
++    { id: 'bath', kind: 'bathroom', polygon: [[0, 4], [3, 4], [3, 8], [0, 8]] },
++    { id: 'master', kind: 'master_bedroom', polygon: [[3, 4], [7, 4], [7, 8], [3, 8]] },
++    { id: 'bed', kind: 'bedroom', polygon: [[7, 4], [8, 4], [8, 8], [7, 8]] },
++  ]
++  const r = auditFloor(rooms, outline, { site, upper: true })
++  t('reach upper: the corner bedroom is reported with no way in from the stairs', r.issues.some((i) => i.job === 'reach' && i.room === 'bed' && !i.fixed), r.issues)
++  const st = r.rooms.find((x) => x.id === 'stairs')!
++  t('reach upper: the fixed stair hall is never grown or cut', st.polygon.length === 4 && st.polygon.every((p, i) => p[0] === stairsPoly[i]![0] && p[1] === stairsPoly[i]![1]), st.polygon)
++  t('reach upper: the other rooms stay reachable', !r.issues.some((i) => i.job === 'reach' && i.room !== 'bed' && !i.fixed), r.issues)
++}
+ console.log(fails ? `${fails} FAILED` : 'ALL PASSED')
+diff --git a/apps/editor/lib/design-audit.ts b/apps/editor/lib/design-audit.ts
+--- a/apps/editor/lib/design-audit.ts
++++ b/apps/editor/lib/design-audit.ts
+@@ -1,3 +1,3 @@
+-// Geometry audit (agent-dev-95): the geometry solver audit as a CODE stage, not AI. Runs after each floor verifies,
+-// on the model path and the fallback path alike. This patch carries jobs 1-3; reachability (job 4) is agent-dev-96.
++// Geometry audit (agent-dev-95, job 4 added in agent-dev-96): the geometry solver audit as a CODE stage, not AI.
++// Runs after each floor verifies, on the model path and the fallback path alike.
+ //   1. sizes stay inside the logical ranges (design-layout SIZE_RANGE: tunable defaults, never code)
+@@ -6,6 +6,12 @@
+ //      outline, so a floor never leaves an accidental gap against the floor below it
+-// All fixes move WALLS (the same resize_room primitive the model uses), so shared walls stay shared and the plan
+-// stays valid for the editor. Whatever cannot be fixed cleanly is reported, never forced.
++//   4. every room is reachable: from a street door on the ground floor, from the stair hall on an upper floor.
++//      The test is the real door walk (planOpenings): a room is reachable when a door fits on a shared wall along
++//      the path. A room left short of a door wall is connected by lengthening the shared wall (connectRooms);
++//      whatever still has no way in is reported.
++// All fixes move WALLS (the same resize_room primitive the model uses, or a wall lengthened along its own line),
++// so shared walls stay shared and the plan stays valid for the editor. Whatever cannot be fixed cleanly is reported,
++// never forced.
+ import polygonClipping from 'polygon-clipping'
+ import { healOverlaps } from './agent-plan'
++import { connectRooms, planOpenings, type AccessSite } from './design-access'
+ import { resizeRoom } from './design-edit'
+@@ -14,3 +20,3 @@ import { area, bbox, simplifyRooms, type GRoom, type Pt } from './geometry-check
+ 
+-export type AuditIssue = { job: 'size' | 'overlap' | 'void'; room: string; detail: string; fixed: boolean }
++export type AuditIssue = { job: 'size' | 'overlap' | 'void' | 'reach'; room: string; detail: string; fixed: boolean }
+ export type AuditResult = { rooms: GRoom[]; issues: AuditIssue[] }
+@@ -116,3 +122,3 @@ function moveWall(rooms: GRoom[], id: string, side: Side, delta: number): GRoom[
+ 
+-export function auditFloor(roomsIn: GRoom[], outline: Pt[]): AuditResult {
++export function auditFloor(roomsIn: GRoom[], outline: Pt[], opts: { site?: AccessSite; upper?: boolean } = {}): AuditResult {
+   const issues: AuditIssue[] = []
+@@ -252,2 +258,27 @@ export function auditFloor(roomsIn: GRoom[], outline: Pt[]): AuditResult {
+   }
++
++  // job 4: reachability. Runs last, on the final geometry of jobs 1-3. The stair hall is fixed, so it is never the
++  // growth anchor and never cut; a room only it could connect is reported instead.
++  if (opts.site) {
++    const up = { upper: !!opts.upper }
++    const before = planOpenings(rooms, opts.site, up)
++    let after = before
++    if (before.unreachable.length) {
++      const grown = connectRooms(rooms, opts.site, up)
++      if (grown !== rooms) {
++        const rep2 = planOpenings(grown, opts.site, up)
++        for (const u of before.unreachable) {
++          if (!rep2.unreachable.some((v) => v.id === u.id)) {
++            issues.push({ job: 'reach', room: u.id, detail: 'had no way in; a shared wall was lengthened until a door fits', fixed: true })
++          }
++        }
++        rooms = grown
++        after = rep2
++      }
++    }
++    for (const u of after.unreachable) {
++      issues.push({ job: 'reach', room: u.id, detail: opts.upper ? 'no way in from the stairs' : 'no way in from the entrance', fixed: false })
++    }
++    for (const n of after.notes) issues.push({ job: 'reach', room: '-', detail: n, fixed: false })
++  }
+   return { rooms, issues }
+diff --git a/apps/editor/lib/design-tools.ts b/apps/editor/lib/design-tools.ts
+--- a/apps/editor/lib/design-tools.ts
++++ b/apps/editor/lib/design-tools.ts
+@@ -802,3 +802,3 @@ function auditVerified(st: State, ctx: Ctx): void {
+   if (auditOff() || !st.verified) return
+-  const res = auditFloor(st.verified, ctx.site.buildable)
++  const res = auditFloor(st.verified, ctx.site.buildable, { site: ctx.site, upper: !!ctx.fixedStairs })
+   st.verified = res.rooms

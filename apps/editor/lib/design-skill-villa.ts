@@ -20,10 +20,12 @@ SAUDI CONVENTIONS (soft guidance: aim for them, the user can edit afterwards, no
 - The driver room is reached from outside and has its own bathroom. The maid room is next to the kitchen or laundry.
 - Stairs are an ordinary flight of steps inside a stair hall (بيت الدرج), not a room. Give it a zone or a small room of kind stairs; code draws the steps. Put it near the middle, off the family hall. On two floors, keep it in the same place on both.
 - Doors are placed by code on shared walls. Your part is access: every room must touch a hall or a room that leads to the entrance, and no bedroom is reached through the majlis. A room with no neighbour that leads out gets a finding from the checker, fix it.
-- Only the ground floor is drawn for now. Design it as the ground floor of the whole house: the upper floors sit above the stairs, so keep the stair hall.
+- Two floors: before zoning, decide which rooms go upstairs with allocate_floors. Saudi custom (a default, not a code rule): bedrooms and the maid room go on the upper floor, with a small bathroom beside the maid room (and the laundry, if one was asked for). The majlis, living, dining, kitchen and driver room stay on the ground floor.
+- Design the ground floor as the ground floor of the whole house: the upper floors sit above the stairs, so keep the stair hall.
 - Upper floors may be smaller than the ground floor. Treat any ceiling the checker mentions as a warning, not a wall.
 - Twin villas (متماثل): design ONE villa on its half. Code mirrors it. Put the stair hall and the shared wall side in mind.
 - Reference plans exist: at the zones level call list_references, then load_reference for the one closest to the request (plot shape, number of rooms, twin or single). Follow it freely for proportion, room order and adjacency. Never copy it and never treat its numbers as rules.
+- Setbacks: the plot card gives you the final polygon with the user's setbacks already taken off (0 unless he typed some). Design the WHOLE polygon, slanted sides included: nothing is thrown away. A slanted corner may become a garden, parking or an angled room; you decide per design. A rule the user has stated himself, not verified against the official code: front 5% of the street width, other edges 2 m. Apply it only if the user asks for it.
 - Use a hall or corridor only as wide as needed. Rooms that open directly onto each other are fine where it makes sense.
 
 ROOM CARDS (kind: arabic name, where, wants next to, avoids, size)

@@ -1,0 +1,254 @@
+diff --git a/apps/editor/components/design-activity-list.tsx b/apps/editor/components/design-activity-list.tsx
+--- a/apps/editor/components/design-activity-list.tsx
++++ b/apps/editor/components/design-activity-list.tsx
+@@ -3,3 +3,3 @@
+ import { useState, useSyncExternalStore } from 'react'
+-import { getActivity, subscribeActivity } from '../lib/design-activity'
++import { type FloorSection, getActivity, subscribeActivity } from '../lib/design-activity'
+ 
+@@ -9,11 +9,33 @@ const VISIBLE = process.env.NEXT_PUBLIC_PLANIFY_UI === '0' ? Number.POSITIVE_INF
+ 
+-/** One line per step of the design agent, like a coding agent shows its steps. Counts requests, no limit shown. */
+-export function ActivityList({ ar, onStop, running }: { ar: boolean; onStop?: () => void; running: boolean }) {
+-  const snap = useSyncExternalStore(subscribeActivity, getActivity, getActivity)
+-  const [open, setOpen] = useState(false)
++/** agent-dev-98: one floor's steps window. A rejected step is Sanad still working: no red, its detail lives in the console. */
++function FloorSteps({ ar, sec, named, last, onStop, running }: { ar: boolean; sec: FloorSection; named: boolean; last: boolean; onStop?: () => void; running: boolean }) {
++  // null = follow the default: steps show while the floor runs and collapse when it finishes; the toggle overrides
++  const [open, setOpen] = useState<boolean | null>(null)
+   const [older, setOlder] = useState(false)
+-  if (snap.lines.length === 0) return null
+-  const failed = snap.lines[snap.lines.length - 1]?.kind === 'error'
+-  const done = snap.finished && !failed
+-  const collapsed = done && !open
++  const failed = sec.lines[sec.lines.length - 1]?.kind === 'error'
++  const done = sec.finished && !failed
++  const collapsed = open === null ? done : !open
++  const title = failed
++    ? named
++      ? ar
++        ? `${sec.ar}: توقف بعد ${sec.requests} طلب`
++        : `${sec.en}: stopped after ${sec.requests} request${sec.requests === 1 ? '' : 's'}`
++      : ar
++        ? `توقف التصميم بعد ${sec.requests} طلب`
++        : `Stopped after ${sec.requests} request${sec.requests === 1 ? '' : 's'}`
++    : done
++      ? named
++        ? ar
++          ? `${sec.ar}: تم في ${sec.requests} طلب`
++          : `${sec.en}: done in ${sec.requests} request${sec.requests === 1 ? '' : 's'}`
++        : ar
++          ? `تم التصميم في ${sec.requests} طلب`
++          : `Designed in ${sec.requests} request${sec.requests === 1 ? '' : 's'}`
++      : named
++        ? ar
++          ? `${sec.ar}: سند يصمم الآن، الخطوة ${sec.requests}`
++          : `${sec.en}: Sanad is designing, step ${sec.requests}`
++        : ar
++          ? `سند يصمم الآن، الخطوة ${sec.requests}`
++          : `Sanad is designing, step ${sec.requests}`
+   return (
+@@ -21,10 +43,8 @@ export function ActivityList({ ar, onStop, running }: { ar: boolean; onStop?: ()
+       <div className="mb-1 flex items-center justify-between gap-2">
+-        <span className="font-medium">
+-          {failed ? (ar ? `توقف التصميم بعد ${snap.requests} طلب` : `Stopped after ${snap.requests} request${snap.requests === 1 ? '' : 's'}`) : done ? (ar ? `تم التصميم في ${snap.requests} طلب` : `Designed in ${snap.requests} request${snap.requests === 1 ? '' : 's'}`) : ar ? `سند يصمم الآن، الخطوة ${snap.requests}` : `Sanad is designing, step ${snap.requests}`}
+-        </span>
+-        {done ? (
+-          <button type="button" className="underline" onClick={() => setOpen((v) => !v)}>
+-            {open ? (ar ? 'إخفاء الخطوات' : 'Hide steps') : ar ? 'عرض الخطوات' : 'Show steps'}
++        <span className="font-medium">{title}</span>
++        {done || failed ? (
++          <button type="button" className="underline" onClick={() => setOpen(collapsed)}>
++            {collapsed ? (ar ? 'عرض الخطوات' : 'Show steps') : ar ? 'إخفاء الخطوات' : 'Hide steps'}
+           </button>
+-        ) : running && onStop ? (
++        ) : last && running && onStop ? (
+           <button type="button" className="rounded border border-white/20 px-2 py-0.5" onClick={onStop}>
+@@ -36,6 +56,6 @@ export function ActivityList({ ar, onStop, running }: { ar: boolean; onStop?: ()
+         <ul className="space-y-0.5">
+-          {snap.lines.length > VISIBLE ? (
++          {sec.lines.length > VISIBLE ? (
+             <li>
+               <button type="button" className="text-muted-foreground underline" onClick={() => setOlder((v) => !v)}>
+-                {older ? (ar ? 'إخفاء الخطوات الأقدم' : 'Hide earlier steps') : ar ? `${snap.lines.length - VISIBLE} خطوات أقدم` : `${snap.lines.length - VISIBLE} earlier steps`}
++                {older ? (ar ? 'إخفاء الخطوات الأقدم' : 'Hide earlier steps') : ar ? `${sec.lines.length - VISIBLE} خطوات أقدم` : `${sec.lines.length - VISIBLE} earlier steps`}
+               </button>
+@@ -43,5 +63,5 @@ export function ActivityList({ ar, onStop, running }: { ar: boolean; onStop?: ()
+           ) : null}
+-          {(older ? snap.lines : snap.lines.slice(-VISIBLE)).map((l) => (
+-            <li key={l.id} className={l.ok === false ? 'text-red-300' : ''}>
+-              <span aria-hidden="true">{l.running ? '… ' : l.ok === false ? '! ' : l.code ? '· ' : '› '}</span>
++          {(older ? sec.lines : sec.lines.slice(-VISIBLE)).map((l) => (
++            <li key={l.id}>
++              <span aria-hidden="true">{l.running ? '… ' : l.kind === 'error' ? '! ' : l.code ? '· ' : '› '}</span>
+               {ar ? l.ar : l.en}
+@@ -55 +75,15 @@ export function ActivityList({ ar, onStop, running }: { ar: boolean; onStop?: ()
+ }
++
++/** One window per floor of the design agent (agent-dev-98); a one-floor design keeps the single list it always had. */
++export function ActivityList({ ar, onStop, running }: { ar: boolean; onStop?: () => void; running: boolean }) {
++  const snap = useSyncExternalStore(subscribeActivity, getActivity, getActivity)
++  if (snap.lines.length === 0) return null
++  const multi = snap.sections.length > 1
++  return (
++    <>
++      {snap.sections.map((sec, i) => (
++        <FloorSteps key={sec.id} ar={ar} sec={sec} named={multi} last={i === snap.sections.length - 1} onStop={onStop} running={running} />
++      ))}
++    </>
++  )
++}
+diff --git a/apps/editor/lib/design-activity.ts b/apps/editor/lib/design-activity.ts
+--- a/apps/editor/lib/design-activity.ts
++++ b/apps/editor/lib/design-activity.ts
+@@ -5,2 +5,3 @@
+ export type StepEvent =
++  | { kind: 'floor'; ar: string; en: string }
+   | { kind: 'model'; level: string; n: number }
+@@ -25,3 +26,6 @@ export type ActivityLine = {
+ }
+-export type ActivitySnapshot = { lines: ActivityLine[]; requests: number; finished: boolean; version: number }
++/** agent-dev-98: one window per floor. Lines pushed before the first floor event land in an unnamed section,
++ *  which the list renders exactly like the single list always did. */
++export type FloorSection = { id: number; ar: string; en: string; lines: ActivityLine[]; requests: number; finished: boolean }
++export type ActivitySnapshot = { lines: ActivityLine[]; requests: number; finished: boolean; version: number; sections: FloorSection[] }
+ 
+@@ -91,3 +95,3 @@ export function describeStep(e: StepEvent): Omit<ActivityLine, 'id'> {
+         ? { kind: 'tool', ar: `تم: ${ar}`, en: `Done: ${en}`, ok: true, detail: short(e.note) }
+-        : { kind: 'tool', ar: `مرفوض: ${ar}، الموديل هيصلحه`, en: `Rejected: ${en}, the model will fix it`, ok: false, detail: short(e.note) }
++        : { kind: 'tool', ar: `سند بيحاول تاني: ${ar}`, en: `Sanad is retrying: ${en}`, ok: false, detail: short(e.note) }
+     }
+@@ -135,2 +139,4 @@ export function describeStep(e: StepEvent): Omit<ActivityLine, 'id'> {
+     }
++    case 'floor':
++      return { kind: 'code', ar: e.ar, en: e.en, code: true }
+     case 'ask':
+@@ -145,8 +151,7 @@ export function describeStep(e: StepEvent): Omit<ActivityLine, 'id'> {
+ 
+-let lines: ActivityLine[] = []
+-let requests = 0
+-let finished = false
++let sections: FloorSection[] = []
++let nextSectionId = 1
+ let nextId = 1
+ let version = 0
+-let snap: ActivitySnapshot = { lines, requests, finished, version }
++let snap: ActivitySnapshot = { lines: [], requests: 0, finished: false, version, sections }
+ const listeners = new Set<() => void>()
+@@ -154,3 +159,6 @@ const emit = () => {
+   version++
+-  snap = { lines, requests, finished, version }
++  const lines = sections.flatMap((x) => x.lines)
++  const requests = sections.reduce((t, x) => t + x.requests, 0)
++  const finished = sections.length > 0 && sections[sections.length - 1]!.finished
++  snap = { lines, requests, finished, version, sections }
+   for (const l of [...listeners]) l()
+@@ -158,5 +166,13 @@ const emit = () => {
+ 
++const cur = (): FloorSection => {
++  if (!sections.length) sections = [{ id: nextSectionId++, ar: '', en: '', lines: [], requests: 0, finished: false }]
++  return sections[sections.length - 1]!
++}
++const updateCur = (fn: (x: FloorSection) => FloorSection): void => {
++  sections = sections.map((x, i) => (i === sections.length - 1 ? fn(x) : x))
++}
++
+ /** the line that was waiting for an answer is complete now */
+ const settle = () => {
+-  if (lines.some((l) => l.running)) lines = lines.map((l) => (l.running ? { ...l, running: false } : l))
++  sections = sections.map((x) => (x.lines.some((l) => l.running) ? { ...x, lines: x.lines.map((l) => (l.running ? { ...l, running: false } : l)) } : x))
+ }
+@@ -165,5 +181,18 @@ export function pushStep(e: StepEvent): void {
+   settle()
+-  if (e.kind === 'model') requests = Math.max(requests, e.n)
+-  if (e.kind === 'done' || e.kind === 'error') finished = true
+-  lines = [...lines, { id: nextId++, ...describeStep(e) }]
++  if (e.kind === 'floor') {
++    sections = [...sections, { id: nextSectionId++, ar: e.ar, en: e.en, lines: [], requests: 0, finished: false }]
++    emit()
++    return
++  }
++  cur()
++  if (e.kind === 'model') updateCur((x) => ({ ...x, requests: Math.max(x.requests, e.n) }))
++  if (e.kind === 'done' || e.kind === 'error') updateCur((x) => ({ ...x, finished: true }))
++  const line: ActivityLine = { id: nextId++, ...describeStep(e) }
++  // his rule (agent-dev-98): an agent mistake is Sanad still working, never a red error line.
++  // The technical detail of a failed step belongs to the console, not the chat.
++  if (line.ok === false && line.detail) {
++    console.debug(`[sanad] ${line.en}: ${line.detail}`)
++    line.detail = undefined
++  }
++  updateCur((x) => ({ ...x, lines: [...x.lines, line] }))
+   emit()
+@@ -178,5 +207,3 @@ export const subscribeActivity = (fn: () => void): (() => void) => {
+ export function resetActivity(): void {
+-  lines = []
+-  requests = 0
+-  finished = false
++  sections = []
+   emit()
+diff --git a/apps/editor/lib/design-loop-client.ts b/apps/editor/lib/design-loop-client.ts
+--- a/apps/editor/lib/design-loop-client.ts
++++ b/apps/editor/lib/design-loop-client.ts
+@@ -27,3 +27,10 @@ type LoopIn = { answers: IntakeLike; notes?: string; ar: boolean; model?: string
+ 
+-async function runOneFloor(o: LoopIn, upper?: { site: SiteInfo; stairs?: GRoom }, upperRooms?: string[]): Promise<LoopOutcome> {
++/** agent-dev-98: the floor names the steps windows carry */
++const FLOOR_AR = ['الدور الأرضي', 'الدور الأول', 'الدور الثاني', 'الدور الثالث']
++const FLOOR_EN = ['Ground floor', 'First floor', 'Second floor', 'Third floor']
++const floorName = (f: number) => ({ ar: FLOOR_AR[f] ?? `الدور ${f}`, en: FLOOR_EN[f] ?? `Floor ${f}` })
++
++async function runOneFloor(o: LoopIn, upper?: { site: SiteInfo; stairs?: GRoom }, upperRooms?: string[], floorIdx = 0): Promise<LoopOutcome> {
++  // one steps window per floor (a one-floor design keeps the single window it always had)
++  pushStep({ kind: 'floor', ...floorName(floorIdx) })
+   const s = siteInfoFromScene()
+@@ -70,3 +77,4 @@ export async function runAgentLoop(o: LoopIn): Promise<LoopOutcome> {
+     if (o.stop?.()) break
+-    const name = o.ar ? 'الدور الأول' : 'the first floor'
++    const fname = floorName(f - 1)
++    const name = o.ar ? fname.ar : fname.en.charAt(0).toLowerCase() + fname.en.slice(1)
+     const answer = await askUser({ type: 'yesno', body: o.ar ? `تم رسم الدور السابق. أنتقل لتصميم ${name}؟` : `The previous floor is drawn. Move on to design ${name}?` })
+@@ -74,3 +82,3 @@ export async function runAgentLoop(o: LoopIn): Promise<LoopOutcome> {
+     // agent-dev-89: the split the model chose (or the default) on the ground run decides the upper floor's rooms
+-    const next = await runOneFloor(o, { site: outlineSite(ground, s.site.frontEdge, s.site.buildable), ...(stairs ? { stairs } : {}) }, first.state.brief?.upperRooms)
++    const next = await runOneFloor(o, { site: outlineSite(ground, s.site.frontEdge, s.site.buildable), ...(stairs ? { stairs } : {}) }, first.state.brief?.upperRooms, f - 1)
+     if (!next.ok) {
+diff --git a/apps/editor/lib/design-loop.selftest.ts b/apps/editor/lib/design-loop.selftest.ts
+--- a/apps/editor/lib/design-loop.selftest.ts
++++ b/apps/editor/lib/design-loop.selftest.ts
+@@ -105,2 +105,17 @@ async function main() {
+ 
++  // ----- agent-dev-98: per-floor sections, calm retries, detail in console
++  resetActivity()
++  pushStep({ kind: 'floor', ar: 'الدور الأرضي', en: 'Ground floor' })
++  pushStep({ kind: 'model', level: 'zones', n: 1 })
++  pushStep({ kind: 'done', requests: 1 })
++  pushStep({ kind: 'floor', ar: 'الدور الأول', en: 'First floor' })
++  pushStep({ kind: 'model', level: 'zones', n: 1 })
++  const two = getActivity()
++  check('activity: two floor sections, ground finished, upper running', two.sections.length === 2 && two.sections[0]!.en === 'Ground floor' && two.sections[0]!.finished && !two.sections[1]!.finished && !two.finished)
++  check('activity: flat lines keep both floors, requests add up', two.lines.length === 3 && two.requests === 2)
++  pushStep({ kind: 'tool', name: 'propose_rooms', ok: false, note: 'unknown kind "cinema"' })
++  const lastLine = getActivity().lines[getActivity().lines.length - 1]!
++  check('activity: a rejected step is a calm retry line, detail only in console', lastLine.ok === false && lastLine.detail === undefined && /retrying/.test(lastLine.en) && /بيحاول تاني/.test(lastLine.ar))
++  resetActivity()
++
+   // ----- runDesign opt-in pieces
+diff --git a/packages/editor/src/hooks/use-auto-save.ts b/packages/editor/src/hooks/use-auto-save.ts
+--- a/packages/editor/src/hooks/use-auto-save.ts
++++ b/packages/editor/src/hooks/use-auto-save.ts
+@@ -232,3 +232,14 @@ export function useAutoSave({
+ 
++    // agent-dev-98: NEXT_PUBLIC_PLANIFY_SAVE_DEBUG=1 logs a stack trace the moment the scene shrinks sharply
++    // (a drop of 5+ nodes to at most half), so a wipe like "66 to 3 nodes" shows WHICH call did it. Default off.
++    const saveDebug = typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_PLANIFY_SAVE_DEBUG === '1'
++    let lastDebugNodeCount = Object.keys(useScene.getState().nodes).length
+     const unsubscribe = useScene.subscribe((state) => {
++      if (saveDebug) {
++        const now = Object.keys(state.nodes).length
++        if (lastDebugNodeCount - now >= 5 && now * 2 <= lastDebugNodeCount) {
++          console.warn(`[autosave-debug] scene shrank ${lastDebugNodeCount} -> ${now} nodes. Trace of the mutation:`, new Error('shrink trace').stack)
++        }
++        lastDebugNodeCount = now
++      }
+       if (isLoadingSceneRef.current) {

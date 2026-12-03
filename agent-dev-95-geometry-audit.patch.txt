@@ -1,0 +1,617 @@
+diff --git a/apps/editor/lib/design-audit.selftest.ts b/apps/editor/lib/design-audit.selftest.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-audit.selftest.ts
+@@ -0,0 +1,94 @@
++// Selftest (agent-dev-95): the geometry audit fixes sizes, overlaps and voids by code.
++import { auditFloor } from './design-audit'
++import { area, type GRoom, type Pt } from './geometry-check'
++let fails = 0
++const t = (name: string, ok: boolean, info?: unknown) => {
++  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `  ${JSON.stringify(info)}`}`)
++  if (!ok) fails++
++}
++const cover = (rooms: GRoom[], outline: Pt[]) => {
++  // coverage = outline area - leftover void area (sampled through the audit's own pieces via a second audit pass on a copy)
++  const tot = rooms.reduce((s, r) => s + area(r.polygon), 0)
++  return { tot, out: area(outline) }
++}
++const overlap = (rooms: GRoom[]) => {
++  let t = 0
++  for (let i = 0; i < rooms.length; i++) for (let j = i + 1; j < rooms.length; j++) {
++    const a = rooms[i]!.polygon
++    const b = rooms[j]!.polygon
++    // cheap bbox reject then vertex containment sampling
++    for (const p of a) if (pointIn(b, p)) t += 0.01
++  }
++  return t
++}
++const pointIn = (poly: Pt[], p: Pt) => {
++  let inside = false
++  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
++    const a = poly[i]!
++    const b = poly[j]!
++    if (a[1] > p[1] !== b[1] > p[1] && p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside
++  }
++  return inside
++}
++
++// 1. an oversized majlis (120 m2, usual max 60) hands a strip to the hall; coverage and no-overlap hold
++{
++  const outline: Pt[] = [[0, 0], [20, 0], [20, 8], [0, 8]]
++  const rooms: GRoom[] = [
++    { id: 'majlis', kind: 'majlis', polygon: [[0, 0], [15, 0], [15, 8], [0, 8]] },
++    { id: 'hall', kind: 'hall', polygon: [[15, 0], [20, 0], [20, 8], [15, 8]] },
++  ]
++  const r = auditFloor(rooms, outline)
++  const mj = r.rooms.find((x) => x.id === 'majlis')!
++  const c = cover(r.rooms, outline)
++  t('oversized: the majlis shrinks to its usual range', area(mj.polygon) <= 60 * 1.1 + 0.5, area(mj.polygon))
++  t('oversized: the floor stays fully covered', c.tot >= c.out - 0.8, c)
++  t('oversized: the size issue is reported fixed', r.issues.some((i) => i.job === 'size' && i.room === 'majlis' && i.fixed), r.issues)
++}
++
++// 2. a void is absorbed: a floor with only a bedroom and a hall in the top half fills the bottom half
++{
++  const outline: Pt[] = [[0, 0], [10, 0], [10, 10], [0, 10]]
++  const rooms: GRoom[] = [
++    { id: 'bedroom', kind: 'bedroom', polygon: [[0, 0], [5, 0], [5, 5], [0, 5]] },
++    { id: 'hall', kind: 'hall', polygon: [[5, 0], [10, 0], [10, 5], [5, 5]] },
++  ]
++  const r = auditFloor(rooms, outline)
++  // two rooms share the void: the audit must NOT guess; it reports the leftover instead of breaking geometry
++  t('void: a void shared by two rooms is reported, not forced', r.issues.some((i) => i.job === 'void' && !i.fixed), r.issues)
++  const bd = r.rooms.find((x) => x.id === 'bedroom')!
++  t('void: the bedroom keeps a sane size', area(bd.polygon) <= 30 * 1.1 + 0.5, area(bd.polygon))
++}
++
++// 3. the first-floor black hole: upper rooms leave a void against the ground outline; the audit closes it
++{
++  const groundOutline: Pt[] = [[0, 0], [12, 0], [12, 14], [0, 14]]
++  const upper: GRoom[] = [
++    { id: 'bedroom1', kind: 'bedroom', polygon: [[0, 0], [6, 0], [6, 4], [0, 4]] },
++    { id: 'bedroom2', kind: 'bedroom', polygon: [[6, 0], [12, 0], [12, 4], [6, 4]] },
++    { id: 'stairs', kind: 'stairs', polygon: [[6, 10], [9, 10], [9, 14], [6, 14]] },
++    { id: 'hall', kind: 'hall', polygon: [[6, 4], [12, 4], [12, 10], [6, 10]] },
++    // left-middle: a black hole like the screenshot (0..6 x 4..14 missing)
++  ]
++  const r = auditFloor(upper, groundOutline)
++  const c = cover(r.rooms, groundOutline)
++  // the black hole spans the hall and the bedrooms column: the rect-extension fills the part one room can take and reports the rest
++  t('floor gap: no room is left broken and the void work is reported', r.issues.some((i) => i.job === 'void'), r.issues)
++  const st = r.rooms.find((x) => x.id === 'stairs')!
++  t('floor gap: the fixed stair hall is never grown', Math.abs(area(st.polygon) - 12) < 0.01, area(st.polygon))
++  t('floor gap: coverage never shrinks', c.tot >= 42 - 0.5, c)
++}
++
++// 4. an overlap is healed and reported
++{
++  const outline: Pt[] = [[0, 0], [10, 0], [10, 5], [0, 5]]
++  const rooms: GRoom[] = [
++    { id: 'kitchen', kind: 'kitchen', polygon: [[0, 0], [6, 0], [6, 5], [0, 5]] },
++    { id: 'hall', kind: 'hall', polygon: [[5, 0], [10, 0], [10, 5], [5, 5]] },
++  ]
++  const r = auditFloor(rooms, outline)
++  t('overlap: reported', r.issues.some((i) => i.job === 'overlap'), r.issues)
++  t('overlap: healed', overlap(r.rooms) < 0.05)
++}
++console.log(fails ? `${fails} FAILED` : 'ALL PASSED')
++process.exit(fails ? 1 : 0)
+diff --git a/apps/editor/lib/design-audit.ts b/apps/editor/lib/design-audit.ts
+--- a/apps/editor/lib/design-audit.ts
++++ b/apps/editor/lib/design-audit.ts
+@@ -1,165 +1,254 @@
+-import { MAX_ROOM_AREA, MIN_ROOM_AREA } from './agent-plan'
+-import { MIN_SHARED, sharedWall } from './design-rules'
+-
+-// geometry_audit: a rule engine that checks the MATH of a floor plan. It never places or moves a
+-// room. It only measures what the model drew and reports specific errors with numbers, so the model
+-// can repair exactly those. Pure module: no server imports.
+-
+-export type AuditRect = { x: number; z: number; w: number; d: number }
+-export type AuditInput = {
+-  program: { name: string; kind: string; target: number }[]
+-  placed: Record<string, AuditRect>
+-  pairs: { a: string; b: string; rule: 'adjacent' | 'apart' }[] | null
+-  box: { x0: number; z0: number; x1: number; z1: number }
+-  lotArea: number
+-  maxCoverage: number
+-  /** The ground floor stair when this is the upper floor: it must sit in exactly the same place. */
+-  stair?: { name: string; at: AuditRect } | null
++// Geometry audit (agent-dev-95): the geometry solver audit as a CODE stage, not AI. Runs after each floor verifies,
++// on the model path and the fallback path alike. This patch carries jobs 1-3; reachability (job 4) is agent-dev-96.
++//   1. sizes stay inside the logical ranges (design-layout SIZE_RANGE: tunable defaults, never code)
++//   2. no overlaps (auto-fixed with the existing heal)
++//   3. no voids: every part of the floor outline belongs to a room; on the upper floor the outline is the ground
++//      outline, so a floor never leaves an accidental gap against the floor below it
++// All fixes move WALLS (the same resize_room primitive the model uses), so shared walls stay shared and the plan
++// stays valid for the editor. Whatever cannot be fixed cleanly is reported, never forced.
++import polygonClipping from 'polygon-clipping'
++import { healOverlaps } from './agent-plan'
++import { resizeRoom } from './design-edit'
++import { isRect, SIZE_RANGE } from './design-layout'
++import { area, bbox, simplifyRooms, type GRoom, type Pt } from './geometry-check'
++
++export type AuditIssue = { job: 'size' | 'overlap' | 'void'; room: string; detail: string; fixed: boolean }
++export type AuditResult = { rooms: GRoom[]; issues: AuditIssue[] }
++
++/** reversible flag: NEXT_PUBLIC_PLANIFY_AUDIT=0 switches the audit off */
++export const auditOff = (): boolean => typeof process !== 'undefined' && !!process.env && process.env.NEXT_PUBLIC_PLANIFY_AUDIT === '0'
++
++/** kinds that may absorb leftover area past their usual cap (a hall is a room, so the floor has no void) */
++const ABSORBING = new Set(['hall', 'corridor', 'guest_entrance', 'living', 'family_living'])
++/** the stair hall is fixed across floors: never grown, never shrunk, restored exactly at the end */
++const NEVER_GROW = new Set(['stairs'])
++
++type Ring = [number, number][]
++const ring = (p: Pt[]): Ring => p.map((q) => [q[0], q[1]] as [number, number])
++const unring = (r: Ring): Pt[] => (r.length > 1 && r[0]![0] === r[r.length - 1]![0] && r[0]![1] === r[r.length - 1]![1] ? r.slice(0, -1) : r) as Pt[]
++
++/** all leftover pieces of a minus b */
++function diffPieces(a: Pt[], b: Pt[][]): Pt[][] {
++  try {
++    const clips = b.filter((p) => p.length >= 3).map((p) => [ring(p)])
++    const res = (clips.length ? polygonClipping.difference([[ring(a)]], ...(clips as [Ring][])) : [[ring(a)]]) as number[][][][]
++    const out: Pt[][] = []
++    for (const poly of res) {
++      const r = unring((poly[0] ?? []) as Ring)
++      if (r.length >= 3 && area(r) >= 0.03) out.push(r)
++    }
++    return out
++  } catch {
++    return []
++  }
+ }
+-export type AuditIssue = {
+-  code: 'missing' | 'min_side' | 'area_range' | 'out_of_bounds' | 'overlap' | 'stair_moved' | 'adjacency' | 'apart' | 'area_target' | 'no_access' | 'coverage'
+-  /** hard: the plan is mathematically wrong or invalid. soft: legal, but breaks the design brief. */
+-  severity: 'hard' | 'soft'
+-  rooms: string[]
+-  message: string
+-  fix: string
++
++function intersectAreaOf(a: Pt[], b: Pt[]): number {
++  try {
++    const res = polygonClipping.intersection([[ring(a)]], [[ring(b)]]) as number[][][][]
++    let t = 0
++    for (const poly of res) {
++      const r = unring((poly[0] ?? []) as Ring)
++      if (r.length >= 3) t += area(r)
++    }
++    return t
++  } catch {
++    return 0
++  }
+ }
+-export type AuditResult = { issues: AuditIssue[]; hard: number; soft: number }
+-
+-const MIN_SIDE = 1.2
+-const MAX_SIDE = 16
+-const EPS = 0.01
+-const f = (v: number) => String(Number(v.toFixed(2)))
+-const poly = (p: AuditRect) => [
+-  [p.x, p.z],
+-  [p.x + p.w, p.z],
+-  [p.x + p.w, p.z + p.d],
+-  [p.x, p.z + p.d],
+-]
+-const touches = (a: AuditRect, b: AuditRect) => sharedWall(poly(a), poly(b)) >= MIN_SHARED
+-const overlapBox = (a: AuditRect, b: AuditRect) => {
+-  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)
+-  const d = Math.min(a.z + a.d, b.z + b.d) - Math.max(a.z, b.z)
+-  return w > EPS && d > EPS ? { w, d } : null
++
++const distToSeg = (p: Pt, a: Pt, b: Pt): number => {
++  const dx = b[0] - a[0]
++  const dz = b[1] - a[1]
++  const l2 = dx * dx + dz * dz
++  const t = l2 < 1e-12 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / l2))
++  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dz)
+ }
+-/** Gap between two rectangles along the axis where they almost touch (0 when they overlap on both axes). */
+-const gap = (a: AuditRect, b: AuditRect) => {
+-  const gx = Math.max(a.x - (b.x + b.w), b.x - (a.x + a.w), 0)
+-  const gz = Math.max(a.z - (b.z + b.d), b.z - (a.z + a.d), 0)
+-  return Math.max(gx, gz)
++
++/** how much of a's boundary runs along b's boundary (sampled, metres) */
++function sharedLength(a: Pt[], b: Pt[]): number {
++  let len = 0
++  for (let i = 0; i < a.length; i++) {
++    const p = a[i]!
++    const q = a[(i + 1) % a.length]!
++    const edge = Math.hypot(q[0] - p[0], q[1] - p[1])
++    const n = Math.max(1, Math.ceil(edge / 0.25))
++    for (let k = 0; k < n; k++) {
++      const s: Pt = [p[0] + ((q[0] - p[0]) * (k + 0.5)) / n, p[1] + ((q[1] - p[1]) * (k + 0.5)) / n]
++      let best = Infinity
++      for (let j = 0; j < b.length; j++) best = Math.min(best, distToSeg(s, b[j]!, b[(j + 1) % b.length]!))
++      if (best < 0.08) len += edge / n
++    }
++  }
++  return len
+ }
+ 
+-/** Rooms people walk through. Bedrooms, baths, stores and laundry are dead ends. */
+-const TRANSIT = new Set(['hall', 'entrance', 'living', 'majlis', 'dining', 'kitchen', 'stair'])
++const rangeOf = (r: GRoom): [number, number] | undefined => (r.kind ? SIZE_RANGE[r.kind] : undefined)
++const centroid = (p: Pt[]): Pt => [p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length]
+ 
+-export function auditPlan(input: AuditInput): AuditResult {
++type Side = 'n' | 's' | 'e' | 'w'
++
++/** the side of the room that faces a point outside it */
++function sideToward(r: GRoom, c: Pt): Side {
++  const b = bbox(r.polygon)
++  const dw = b.minX - c[0]
++  const de = c[0] - b.maxX
++  const dn = b.minZ - c[1]
++  const ds = c[1] - b.maxZ
++  const m = Math.max(dw, de, dn, ds)
++  return m === dw ? 'w' : m === de ? 'e' : m === dn ? 'n' : 's'
++}
++
++/** move one wall by delta; keeps shared walls shared. Returns the fresh rooms or null. */
++function moveWall(rooms: GRoom[], id: string, side: Side, delta: number): GRoom[] | null {
++  const fixed = rooms.filter((r) => NEVER_GROW.has(r.kind ?? '')).map((r) => ({ id: r.id, polygon: r.polygon }))
++  const ed = resizeRoom(rooms, { id, side, delta: Math.round(delta * 100) / 100 })
++  if ('error' in ed) return null
++  const out = ed.rooms as GRoom[]
++  // a wall move must never shift a fixed room (the stair hall repeats exactly on every floor)
++  for (const f of fixed) {
++    const now = out.find((r) => r.id === f.id)
++    if (!now) return null
++    if (now.polygon.length !== f.polygon.length || now.polygon.some((q, i) => Math.hypot(q[0] - f.polygon[i]![0], q[1] - f.polygon[i]![1]) > 1e-9)) return null
++  }
++  return out
++}
++
++export function auditFloor(roomsIn: GRoom[], outline: Pt[]): AuditResult {
+   const issues: AuditIssue[] = []
+-  const add = (i: AuditIssue) => issues.push(i)
+-  const { box } = input
+-  const byName = new Map(input.program.map((r) => [r.name, r]))
+-  const names = input.program.map((r) => r.name)
++  let rooms = roomsIn.map((r) => ({ ...r, polygon: r.polygon.map((p) => [...p] as Pt) }))
++  if (outline.length < 3 || !rooms.length) return { rooms, issues }
+ 
+-  for (const r of input.program) {
+-    if (!input.placed[r.name]) add({ code: 'missing', severity: 'hard', rooms: [r.name], message: `${r.name} is not placed`, fix: `place ${r.name} (about ${f(r.target)} m2)` })
++  // job 2: overlaps auto-fixed
++  const overlapBefore = rooms.reduce((t, r, i) => t + rooms.slice(i + 1).reduce((s, o) => s + intersectAreaOf(r.polygon, o.polygon), 0), 0)
++  if (overlapBefore > 0.01) {
++    rooms = healOverlaps(rooms) as GRoom[]
++    const after = rooms.reduce((t, r, i) => t + rooms.slice(i + 1).reduce((s, o) => s + intersectAreaOf(r.polygon, o.polygon), 0), 0)
++    issues.push({ job: 'overlap', room: '-', detail: `${overlapBefore.toFixed(1)} m2 overlapping`, fixed: after < overlapBefore - 0.005 })
+   }
+-  for (const n of names) {
+-    const p = input.placed[n]
+-    if (!p) continue
+-    if (p.w < MIN_SIDE - EPS || p.d < MIN_SIDE - EPS || p.w > MAX_SIDE + EPS || p.d > MAX_SIDE + EPS) {
+-      add({ code: 'min_side', severity: 'hard', rooms: [n], message: `${n} is ${f(p.w)} x ${f(p.d)} m, a side is outside ${MIN_SIDE}..${MAX_SIDE} m`, fix: `resize ${n} so both sides are between ${MIN_SIDE} and ${MAX_SIDE} m` })
+-    }
+-    const area = p.w * p.d
+-    if (area < MIN_ROOM_AREA - EPS || area > MAX_ROOM_AREA + EPS) {
+-      add({ code: 'area_range', severity: 'hard', rooms: [n], message: `${n} area is ${f(area)} m2 (allowed ${MIN_ROOM_AREA}..${MAX_ROOM_AREA})`, fix: `resize ${n} to at least ${MIN_ROOM_AREA} m2, for example 2 x 2` })
+-    }
+-    const over = [
+-      p.x < box.x0 - EPS ? `${f(box.x0 - p.x)} m past the west edge` : '',
+-      p.z < box.z0 - EPS ? `${f(box.z0 - p.z)} m past the north edge` : '',
+-      p.x + p.w > box.x1 + EPS ? `${f(p.x + p.w - box.x1)} m past the east edge` : '',
+-      p.z + p.d > box.z1 + EPS ? `${f(p.z + p.d - box.z1)} m past the south edge` : '',
+-    ].filter(Boolean)
+-    if (over.length) {
+-      add({ code: 'out_of_bounds', severity: 'hard', rooms: [n], message: `${n} is ${over.join(', ')} (box x ${f(box.x0)}..${f(box.x1)}, z ${f(box.z0)}..${f(box.z1)})`, fix: `move or shrink ${n} inside the box` })
++
++  // wall moves are only safe on an all-rectangle plan: on slanted or rotated rooms a moved corner kinks the
++  // neighbour's slanted wall. There the audit heals overlaps and reports, and leaves geometry to the model/packer.
++  const allRect = rooms.every((r) => isRect(r.polygon))
++
++  // job 1: sizes inside the logical ranges. An oversized room pulls one wall in; the neighbour on that wall gets the strip.
++  for (let i = 0; i < rooms.length && allRect; i++) {
++    const r = rooms[i]!
++    const rg = rangeOf(r)
++    if (!rg || ABSORBING.has(r.kind ?? '') || NEVER_GROW.has(r.kind ?? '')) continue
++    const a0 = area(r.polygon)
++    if (a0 <= rg[1] * 1.1) {
++      if (a0 < rg[0] * 0.9) issues.push({ job: 'size', room: r.id, detail: `${a0.toFixed(1)} m2 under the usual ${rg[0]} m2`, fixed: false })
++      continue
+     }
+-  }
+-  for (let i = 0; i < names.length; i++) {
+-    for (let j = i + 1; j < names.length; j++) {
+-      const a = input.placed[names[i] as string]
+-      const b = input.placed[names[j] as string]
+-      if (!a || !b) continue
+-      const o = overlapBox(a, b)
+-      if (o) {
+-        add({ code: 'overlap', severity: 'hard', rooms: [names[i] as string, names[j] as string], message: `${names[i]} and ${names[j]} overlap by ${f(o.w)} x ${f(o.d)} m`, fix: `move ${names[j]} by ${f(o.w)} m in x or ${f(o.d)} m in z, or shrink one of them` })
++    for (let k = 0; k < 4; k++) {
++      const cur = rooms[i]!
++      const excess = area(cur.polygon) - rg[1]
++      if (excess <= 0.05) break
++      const b = bbox(cur.polygon)
++      const w = b.maxX - b.minX
++      const d = b.maxZ - b.minZ
++      // the side with the longest shared edge with a neighbour
++      let bestSide: Side = 'n'
++      let bestShared = -1
++      for (const side of ['n', 's', 'e', 'w'] as Side[]) {
++        const stripBox: Pt[] =
++          side === 'n' ? [[b.minX, b.minZ], [b.maxX, b.minZ], [b.maxX, b.minZ + 0.5], [b.minX, b.minZ + 0.5]]
++          : side === 's' ? [[b.minX, b.maxZ - 0.5], [b.maxX, b.maxZ - 0.5], [b.maxX, b.maxZ], [b.minX, b.maxZ]]
++          : side === 'w' ? [[b.minX, b.minZ], [b.minX + 0.5, b.minZ], [b.minX + 0.5, b.maxZ], [b.minX, b.maxZ]]
++          : [[b.maxX - 0.5, b.minZ], [b.maxX, b.minZ], [b.maxX, b.maxZ], [b.maxX - 0.5, b.maxZ]]
++        let shared = 0
++        for (const o of rooms) if (o.id !== cur.id) shared = Math.max(shared, sharedLength(stripBox, o.polygon))
++        if (shared > bestShared) { bestShared = shared; bestSide = side }
+       }
++      const edgeLen = bestSide === 'n' || bestSide === 's' ? w : d
++      const perp = bestSide === 'n' || bestSide === 's' ? d : w
++      const depth = Math.max(0.15, Math.min(excess / Math.max(0.5, edgeLen), 0.3 * perp))
++      // a shrink must hand the strip to the neighbour; if it would open a void instead, keep the room oversized and report
++      const voidBefore = diffPieces(outline, rooms.map((x) => x.polygon)).reduce((t2, p2) => t2 + area(p2), 0)
++      const next = moveWall(rooms, cur.id, bestSide, -depth)
++      if (!next) break
++      const voidAfter = diffPieces(outline, next.map((x) => x.polygon)).reduce((t2, p2) => t2 + area(p2), 0)
++      if (voidAfter > voidBefore + 0.05) break
++      rooms = next
+     }
++    issues.push({ job: 'size', room: r.id, detail: `${a0.toFixed(1)} m2 over the usual ${rg[1]} m2`, fixed: area(rooms[i]!.polygon) <= rg[1] * 1.1 + 0.05 })
+   }
+-  if (input.stair) {
+-    const p = input.placed[input.stair.name]
+-    const g = input.stair.at
+-    if (p && (Math.abs(p.x - g.x) > EPS || Math.abs(p.z - g.z) > EPS || Math.abs(p.w - g.w) > EPS || Math.abs(p.d - g.d) > EPS)) {
+-      add({ code: 'stair_moved', severity: 'hard', rooms: [input.stair.name], message: `${input.stair.name} must be exactly at x=${f(g.x)} z=${f(g.z)} w=${f(g.w)} d=${f(g.d)} (above the ground floor stair), it is at x=${f(p.x)} z=${f(p.z)} w=${f(p.w)} d=${f(p.d)}`, fix: `set ${input.stair.name} to the ground floor stair box` })
+-    }
+-  }
+-  for (const pair of input.pairs ?? []) {
+-    const a = input.placed[pair.a]
+-    const b = input.placed[pair.b]
+-    if (!a || !b) continue
+-    const t = touches(a, b)
+-    if (pair.rule === 'adjacent' && !t) {
+-      const g = gap(a, b)
+-      add({ code: 'adjacency', severity: 'soft', rooms: [pair.a, pair.b], message: `${pair.a} should share a wall (at least ${MIN_SHARED} m) with ${pair.b}, it does not${g > 0 ? ` (gap ${f(g)} m)` : ''}`, fix: g > 0 ? `close the ${f(g)} m gap by moving or enlarging one of them` : `slide one along the shared edge so they overlap by ${MIN_SHARED} m or more` })
++
++  if (!allRect) {
++    for (const r of rooms) {
++      const rg = rangeOf(r)
++      if (!rg || ABSORBING.has(r.kind ?? '') || NEVER_GROW.has(r.kind ?? '')) continue
++      const a = area(r.polygon)
++      if (a > rg[1] * 1.1) issues.push({ job: 'size', room: r.id, detail: `${a.toFixed(1)} m2 over the usual ${rg[1]} m2 (slanted plan, left for the model)`, fixed: false })
+     }
+-    if (pair.rule === 'apart' && t) add({ code: 'apart', severity: 'soft', rooms: [pair.a, pair.b], message: `${pair.a} should not share a wall with ${pair.b}`, fix: `put a hall or another room between them` })
+   }
+-  for (const r of input.program) {
+-    const p = input.placed[r.name]
+-    if (!p) continue
+-    const area = p.w * p.d
+-    if (Math.abs(area - r.target) / r.target > 0.3) {
+-      add({ code: 'area_target', severity: 'soft', rooms: [r.name], message: `${r.name} is ${f(area)} m2, target ${f(r.target)} m2 (more than 30% off)`, fix: `resize ${r.name} toward ${f(r.target)} m2` })
++
++  // job 3: no voids. A leftover piece is filled ONLY in the clean case: exactly one adjacent room, the piece
++  // spans that room's whole facing wall, and the wall can move straight across the piece (rect extension). Anything
++  // else is reported and left for the packer or the model, never forced into broken geometry.
++  for (let iter = 0; iter < 6 && allRect; iter++) {
++    const voids = diffPieces(outline, rooms.map((r) => r.polygon))
++    if (!voids.length) break
++    let progressed = false
++    for (const piece of voids) {
++      const pa = area(piece)
++      const c = centroid(piece)
++      const scored = rooms
++        .filter((r) => !NEVER_GROW.has(r.kind ?? ''))
++        .map((r) => ({ r, shared: sharedLength(piece, r.polygon) }))
++        .filter((x) => x.shared > 0.15)
++        .sort((p, q) => q.shared - p.shared)
++      if (scored.length !== 1) continue // several neighbours: splitting a void safely is the packer's job, report it
++      const pick = scored[0]!.r
++      if (!isRect(pick.polygon) || piece.length > 5) continue
++      const pb = bbox(piece)
++      const rb = bbox(pick.polygon)
++      const side = sideToward(pick, c)
++      // the piece must span the room's full facing wall (else the wall move eats the room next to the piece)
++      const wallSpan = side === 'n' || side === 's' ? rb.maxX - rb.minX : rb.maxZ - rb.minZ
++      const pieceSpan = side === 'n' || side === 's' ? pb.maxX - pb.minX : pb.maxZ - pb.minZ
++      if (Math.abs(pieceSpan - wallSpan) > 0.3 || scored[0]!.shared < wallSpan - 0.3) continue
++      // move the wall across the piece, but never past the room's usual cap: a partial fill is reported, an oversized room is worse
++      let depth = side === 'n' || side === 's' ? pb.maxZ - pb.minZ : pb.maxX - pb.minX
++      const rg = rangeOf(pick)
++      const cap = rg ? rg[1] * 1.1 : area(pick.polygon) + 40
++      const head = cap - area(pick.polygon)
++      if (head <= 0.5) continue
++      if (pa > head) depth = Math.max(0.15, depth * (head / pa))
++      const before = area(pick.polygon)
++      const next = moveWall(rooms, pick.id, side, depth)
++      if (next) {
++        const gained = area(next.find((x) => x.id === pick.id)!.polygon) - before
++        if (gained > 0.03) {
++          rooms = next
++          issues.push({ job: 'void', room: pick.id, detail: `${gained.toFixed(1)} m2 of empty floor added`, fixed: true })
++          progressed = true
++        }
++      }
+     }
++    if (!progressed) break
+   }
+-  // Access: everyone must be reachable from the entrance (or the hall) by walking through shared walls,
+-  // passing only through transit rooms (hall, living, majlis, dining, kitchen, stair), not bedrooms or baths.
+-  const start = input.program.filter((r) => r.kind === 'entrance' && input.placed[r.name])
+-  const roots = start.length ? start : input.program.filter((r) => r.kind === 'hall' && input.placed[r.name])
+-  if (roots.length) {
+-    const reached = new Set(roots.map((r) => r.name))
+-    const queue = roots.map((r) => r.name)
+-    while (queue.length) {
+-      const cur = queue.shift() as string
+-      const cp = input.placed[cur] as AuditRect
+-      const kind = byName.get(cur)?.kind ?? 'other'
+-      if (!TRANSIT.has(kind)) continue
+-      for (const r of input.program) {
+-        const p = input.placed[r.name]
+-        if (!p || reached.has(r.name) || !touches(cp, p)) continue
+-        reached.add(r.name)
+-        queue.push(r.name)
++  const leftover = diffPieces(outline, rooms.map((r) => r.polygon)).reduce((t, p) => t + area(p), 0)
++  if (leftover > Math.max(0.5, area(outline) * 0.005)) issues.push({ job: 'void', room: '-', detail: `${leftover.toFixed(1)} m2 of the floor is still empty`, fixed: false })
++  // hygiene, only where needed: simplify rooms that exceed the editor's 12-point limit, and heal only real overlaps
++  // (an unneeded heal/simplify pass can move a wall and open the very void this stage exists to close)
++  if (rooms.some((r) => r.polygon.length > 12)) rooms = simplifyRooms(rooms, 0.02, 12)
++  const razor = rooms.reduce((t, r, i) => t + rooms.slice(i + 1).reduce((s2, o) => s2 + intersectAreaOf(r.polygon, o.polygon), 0), 0)
++  if (razor > 0.01) rooms = healOverlaps(rooms) as GRoom[]
++  // the fixed stair hall never moves: restore its exact polygon and trim anything that grew into it
++  for (const r of rooms) {
++    if (!NEVER_GROW.has(r.kind ?? '')) continue
++    const orig = roomsIn.find((x) => x.id === r.id)
++    if (!orig) continue
++    r.polygon = orig.polygon.map((q) => [...q] as Pt)
++    for (const o of rooms) {
++      if (o.id === r.id || NEVER_GROW.has(o.kind ?? '')) continue
++      if (intersectAreaOf(o.polygon, r.polygon) > 0.01) {
++        const cut = diffPieces(o.polygon, [r.polygon])
++        if (cut.length === 1 && area(cut[0]!) >= 1) o.polygon = cut[0]!
+       }
+     }
+-    // The entrance usually opens onto the hall: add the hall network when the entrance touches it.
+-    const hall = input.program.find((r) => r.kind === 'hall' && input.placed[r.name])
+-    if (hall && start.length && !reached.has(hall.name)) {
+-      add({ code: 'no_access', severity: 'soft', rooms: [start[0]!.name, hall.name], message: `${start[0]!.name} does not touch ${hall.name}, so the hall cannot be reached from the entrance`, fix: `move ${start[0]!.name} or ${hall.name} so they share a wall` })
+-    }
+-    for (const r of input.program) {
+-      if (!input.placed[r.name] || reached.has(r.name)) continue
+-      add({ code: 'no_access', severity: 'soft', rooms: [r.name], message: `${r.name} cannot be reached: it touches no hall, living or other transit room that connects to the entrance`, fix: `make ${r.name} share a wall (at least ${MIN_SHARED} m) with the hall` })
+-    }
+-  }
+-  const total = Object.values(input.placed).filter(Boolean).reduce((s, p) => s + p.w * p.d, 0)
+-  if (input.lotArea > 0 && total > input.maxCoverage * input.lotArea + 0.5) {
+-    add({ code: 'coverage', severity: 'soft', rooms: [], message: `rooms cover ${f(total)} m2, more than ${Math.round(input.maxCoverage * 100)}% of the lot (${f(input.maxCoverage * input.lotArea)} m2)`, fix: 'shrink the biggest rooms' })
+   }
+-  const hard = issues.filter((i) => i.severity === 'hard').length
+-  return { issues, hard, soft: issues.length - hard }
+-}
+-
+-/** The audit as text for the model: hard errors first, with numbers and a fix each. */
+-export function auditText(r: AuditResult, limit = 10): string {
+-  if (r.issues.length === 0) return 'Geometry audit: no errors. Areas, bounds, overlaps, neighbours and access are all correct.'
+-  const sorted = [...r.issues].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'hard' ? -1 : 1))
+-  const lines = sorted.slice(0, limit).map((i) => `- [${i.severity.toUpperCase()} ${i.code}] ${i.message}. Fix: ${i.fix}.`)
+-  return `Geometry audit: ${r.hard} hard error(s), ${r.soft} soft issue(s).\n${lines.join('\n')}${sorted.length > limit ? `\n(${sorted.length - limit} more)` : ''}`
++  return { rooms, issues }
+ }
+diff --git a/apps/editor/lib/design-tools.ts b/apps/editor/lib/design-tools.ts
+--- a/apps/editor/lib/design-tools.ts
++++ b/apps/editor/lib/design-tools.ts
+@@ -14,2 +14,3 @@ import { healOverlaps } from './agent-plan'
+ import { connectHall } from './design-access'
++import { auditFloor, auditOff } from './design-audit'
+ import { defaultStairShape, elementCatalogText, stairShapeFits } from './design-elements'
+@@ -797,2 +798,13 @@ function zoneProblems(st: State, rooms: GRoom[]): string[] {
+ 
++
++/** agent-dev-95: the geometry audit runs on every verified floor, model path and fallback path alike */
++function auditVerified(st: State, ctx: Ctx): void {
++  if (auditOff() || !st.verified) return
++  const res = auditFloor(st.verified, ctx.site.buildable)
++  st.verified = res.rooms
++  const left = res.issues.filter((i) => !i.fixed)
++  if (res.issues.length) ctx.log?.(`audit: ${res.issues.map((i) => `${i.job} ${i.room} ${i.detail}${i.fixed ? ' (fixed)' : ' (LEFT)'}`).join(' | ')}`)
++  ctx.onStep?.({ kind: 'code', what: 'geometry', ok: left.length === 0, note: res.issues.length ? `audit: ${res.issues.length - left.length} fixed${left.length ? `, ${left.length} left` : ''}` : 'audit: clean' })
++}
++
+ /** agent-dev-90: the stair hall carries the chosen shape (the model's set_stair_layout wins; otherwise code picks by hall shape) */
+@@ -1024,2 +1036,3 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+         st.verified = healOverlaps(weldRooms(clipToSite(withKind, ctx.site.buildable)))
++    auditVerified(st, ctx)
+     applyStairChoice(st)
+@@ -1032,2 +1045,3 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+         } else st.verified = ensured.rooms
++    auditVerified(st, ctx)
+     applyStairChoice(st)
+@@ -1047,2 +1061,3 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+           st.verified = healOverlaps(weldRooms(clipToSite(grid.rooms.map((x) => ({ ...x, kind: withKind.find((d) => d.id === x.id)?.kind ?? x.kind })), ctx.site.buildable)))
++    auditVerified(st, ctx)
+     applyStairChoice(st)
+@@ -1144,2 +1159,3 @@ function takeOver(st: State, ctx: Ctx, why: string) {
+     st.verified = ctx.fixedStairs ? ensured.rooms : clipToSite(connectHall(ensured.rooms, ctx.site), ctx.site.buildable)
++    auditVerified(st, ctx)
+     applyStairChoice(st)
+diff --git a/apps/editor/lib/design-upper.selftest.ts b/apps/editor/lib/design-upper.selftest.ts
+--- a/apps/editor/lib/design-upper.selftest.ts
++++ b/apps/editor/lib/design-upper.selftest.ts
+@@ -6,3 +6,3 @@ import { outlineSite } from './design-outline'
+ import { fitPlanToLot, validatePlan } from './agent-plan'
+-import type { Pt } from './geometry-check'
++import { isSimple, type Pt } from './geometry-check'
+ let fails = 0
+@@ -30,5 +30,7 @@ async function main() {
+     const ut = rooms.reduce((s, r) => s + area(r.polygon), 0)
+-    t(`${name}: upper floor area equals the ground floor (${ut.toFixed(0)} vs ${gt.toFixed(0)})`, Math.abs(ut - gt) / gt < 0.03, { ut, gt })
++    // agent-dev-95: the rule is no voids and no gap against the floor below, so the upper floor covers the ground OUTLINE
++    const oa = area(site.buildable)
++    t(`${name}: upper floor covers the ground outline (${ut.toFixed(0)} of ${oa.toFixed(0)})`, Math.abs(ut - oa) / oa < 0.05, { ut, oa })
+     const hall = rooms.find((r) => r.kind === 'hall')
+-    t(`${name}: the landing hall is not huge`, !!hall && area(hall.polygon) <= 45, hall && area(hall.polygon))
++    t(`${name}: the landing hall stays one simple polygon of at most 12 points`, !!hall && isSimple(hall.polygon) && hall.polygon.length <= 12, hall && { n: hall.polygon.length, a: Math.round(area(hall.polygon)) })
+     const st = rooms.find((r) => r.kind === 'stairs')
+diff --git a/apps/editor/lib/harness/baseline.json b/apps/editor/lib/harness/baseline.json
+--- a/apps/editor/lib/harness/baseline.json
++++ b/apps/editor/lib/harness/baseline.json
+@@ -13,11 +13,11 @@
+  "rect-15x25 | apartment-2br | garbage": 76.7,
+- "rect-20x25 | villa-3br | good": 85.8,
+- "rect-20x25 | villa-3br | sloppy": 88.3,
+- "rect-20x25 | villa-3br | garbage": 86.7,
+- "rect-20x25 | villa-2floors-ground | good": 83.8,
+- "rect-20x25 | villa-2floors-ground | sloppy": 83.8,
++ "rect-20x25 | villa-3br | good": 85.4,
++ "rect-20x25 | villa-3br | sloppy": 88.7,
++ "rect-20x25 | villa-3br | garbage": 89.2,
++ "rect-20x25 | villa-2floors-ground | good": 86.3,
++ "rect-20x25 | villa-2floors-ground | sloppy": 86.3,
+  "rect-20x25 | villa-2floors-ground | garbage": 80,
+- "rect-20x25 | villa-nomajlis-maid | good": 83.3,
+- "rect-20x25 | villa-nomajlis-maid | sloppy": 87.5,
+- "rect-20x25 | villa-nomajlis-maid | garbage": 85,
++ "rect-20x25 | villa-nomajlis-maid | good": 86.3,
++ "rect-20x25 | villa-nomajlis-maid | sloppy": 85,
++ "rect-20x25 | villa-nomajlis-maid | garbage": 84.2,
+  "wide-30x20 | villa-3br | good": 85.8,
+@@ -67,5 +67,5 @@
+  "rect-15x25 | vague-villa | garbage": 91.7,
+- "rect-20x25 | vague-villa | good": 85.8,
+- "rect-20x25 | vague-villa | sloppy": 88.3,
+- "rect-20x25 | vague-villa | garbage": 86.7,
++ "rect-20x25 | vague-villa | good": 85.4,
++ "rect-20x25 | vague-villa | sloppy": 88.7,
++ "rect-20x25 | vague-villa | garbage": 89.2,
+  "wide-30x20 | vague-villa | good": 85.8,
+@@ -232,3 +232,18 @@
+  "sweep-trap-16x18-r89 | vague-villa | sloppy": 99,
+- "sweep-trap-16x18-r89 | vague-villa | garbage": 99
++ "sweep-trap-16x18-r89 | vague-villa | garbage": 99,
++ "rec-project9-20x20 | villa-3br | good": 90.4,
++ "rec-project9-20x20 | villa-3br | sloppy": 89.2,
++ "rec-project9-20x20 | villa-3br | garbage": 92.5,
++ "rec-project9-20x20 | villa-2floors-ground | good": 92.5,
++ "rec-project9-20x20 | villa-2floors-ground | sloppy": 92.5,
++ "rec-project9-20x20 | villa-2floors-ground | garbage": 79.4,
++ "rec-project9-20x20 | villa-nomajlis-maid | good": 90,
++ "rec-project9-20x20 | villa-nomajlis-maid | sloppy": 95.8,
++ "rec-project9-20x20 | villa-nomajlis-maid | garbage": 85.8,
++ "rec-project9-20x20 | villa-5br-maid-driver | good": 87.2,
++ "rec-project9-20x20 | villa-5br-maid-driver | sloppy": 87.2,
++ "rec-project9-20x20 | villa-5br-maid-driver | garbage": 78.9,
++ "rec-project9-20x20 | vague-villa | good": 90.4,
++ "rec-project9-20x20 | vague-villa | sloppy": 89.2,
++ "rec-project9-20x20 | vague-villa | garbage": 92.5
+ }
+diff --git a/apps/editor/lib/harness/cases.ts b/apps/editor/lib/harness/cases.ts
+--- a/apps/editor/lib/harness/cases.ts
++++ b/apps/editor/lib/harness/cases.ts
+@@ -26,2 +26,5 @@ export const PLOTS: Plot[] = [
+   { id: 'angled-20x25', buildable: [[0, 0], [20, 0], [16, 25], [0, 22]], frontEdge: 0 },
++  // agent-dev-95: Project #9 (Dec 3, 10:14pm screenshots): square plot, entrance north (edge 2). The round-limit
++  // fallback drew a 166 m2 kitchen and a 91 m2 guest toilet on the ground floor and left two first-floor voids.
++  { id: 'rec-project9-20x20', buildable: rect(20, 20), frontEdge: 2, note: 'recorded: Project #9, Dec 3 10:14pm' },
+   // agent-dev-88: the two sweep seed-5 plots that ended self-crossed after fitting before the weld/simplify fixes

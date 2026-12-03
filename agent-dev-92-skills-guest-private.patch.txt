@@ -1,0 +1,76 @@
+diff --git a/apps/editor/lib/design-skill-guest-flow.ts b/apps/editor/lib/design-skill-guest-flow.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-skill-guest-flow.ts
+@@ -0,0 +1,15 @@
++// Sanad skill: guest-flow (agent-dev-92). One technique: the guest side of a Saudi house. Plain text, edit freely.
++// Design CONVENTION, not the building code; sizes are defaults, the user can override anything. No backticks or ${.
++
++export const GUEST_FLOW_SKILL = `GUEST FLOW SKILL (majlis, guest entrance, guest toilet, dining)
++
++THE RULE OF THUMB: a guest reaches the majlis, the guest toilet and the dining room without ever crossing the family area. Everything on the guest side follows from that.
++
++- The majlis sits on the street side, as close to the entrance as the plot allows. First zone in the front row is the usual spot.
++- When the plot allows a second door, give the guests their own entrance next to the majlis; it opens into the majlis or a tiny guest lobby, never into the family hall.
++- The guest toilet touches the majlis. A guest asks for it without entering the house deeper. Put a small wash area inside or beside it when there is room.
++- The dining room sits between the two worlds: reached from the majlis side for guests and from the family side for daily meals. Next to the kitchen, always.
++- The family living room, kitchen, stairs and bedrooms are reached WITHOUT passing through the majlis or the guest lobby. Check this when you place the hall.
++- A bigger majlis likes a nearly square shape; a long thin one reads like a corridor.
++- Women's guest area: only when the user asks for it. Then it mirrors the majlis on the family side, with its own reach to the dining room.
++`
+diff --git a/apps/editor/lib/design-skill-private-wing.ts b/apps/editor/lib/design-skill-private-wing.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-skill-private-wing.ts
+@@ -0,0 +1,15 @@
++// Sanad skill: private-wing (agent-dev-92). One technique: bedrooms, bathrooms and dressing rooms. Plain text, edit freely.
++// Design CONVENTION, not the building code; sizes are defaults, the user can override anything. No backticks or ${.
++
++export const PRIVATE_WING_SKILL = `PRIVATE WING SKILL (bedrooms, bathrooms, dressing)
++
++THE RULE OF THUMB: bedrooms form the quiet wing. Nobody crosses a bedroom to reach another room, and every bedroom has a bathroom close by.
++
++- Group the bedrooms on one side or one floor, away from the majlis and the guest door. The back row on the ground floor, or the upper floor, is the usual spot.
++- Every bedroom has a bathroom close by: en suite when the size allows, or directly across the hall shared by two bedrooms.
++- The master bedroom takes the quietest corner: the back of the house or the far end of the upper floor. It gets its own bathroom and a dressing room between the bedroom and that bathroom.
++- A bedroom door opens onto a hall or the family living room, never onto the majlis, the dining room or another bedroom.
++- Two children bedrooms of the same size side by side read better than one big and one small; the user can resize later.
++- Bathrooms sit on the hall side so the plumbing wall is shared; bedrooms keep the outer walls for windows.
++- A bedroom likes a shape near 4 by 5 (defaults, not code); deeper than it is wide fits a bed wall, a wardrobe wall and a window wall.
++`
+diff --git a/apps/editor/lib/design-skills.selftest.ts b/apps/editor/lib/design-skills.selftest.ts
+--- a/apps/editor/lib/design-skills.selftest.ts
++++ b/apps/editor/lib/design-skills.selftest.ts
+@@ -34,2 +34,13 @@ check('no skill claims code compliance', SKILL_INDEX.every((x) => !/code-complia
+ check('names are case-insensitive', loadSkillText(' Villa ') !== null)
++// agent-dev-92: the one-technique skills follow the same text hygiene as the full methods
++for (const x of SKILL_INDEX.filter((x) => !(SKILL_NAMES as readonly string[]).includes(x.name))) {
++  const t = loadSkillText(x.name) ?? ''
++  check(`${x.name}: loads, short`, t.length > 300 && t.length < 4000, String(t.length) + ' chars')
++  check(`${x.name}: no backticks or template markers`, !t.includes('`') && !t.includes('${'))
++  check(`${x.name}: no curly quotes or em dashes`, !/[\u2018\u2019\u201c\u201d\u2014]/.test(t))
++  check(`${x.name}: no ASCII apostrophe inside Arabic text`, !/[\u0600-\u06FF]'|'[\u0600-\u06FF]/.test(t))
++  check(`${x.name}: no square-metre or building-code numbers`, !/\bm2\b|\b\d+\s?(sqm)\b|\bcode\s+\d/i.test(t))
++  const tools = [...t.matchAll(/\b(get_site|set_zones|propose_rooms|propose_coordinates|submit_dimensions|render_plan|go_back|ask_user_question|check_geometry|load_skill|finish_intake|list_elements|set_stair_layout|allocate_floors)\b/g)].map((m) => m[1]!)
++  check(`${x.name}: every tool it names exists`, tools.every((y) => !!TOOL_SPECS[y] && Object.values(LEVEL_TOOLS).some((l) => l.includes(y))))
++}
+ console.log(failed ? `${failed} FAILED` : 'ALL PASSED')
+diff --git a/apps/editor/lib/design-skills.ts b/apps/editor/lib/design-skills.ts
+--- a/apps/editor/lib/design-skills.ts
++++ b/apps/editor/lib/design-skills.ts
+@@ -4,3 +4,5 @@
+ import { APARTMENT_SKILL } from './design-skill-apartment'
++import { GUEST_FLOW_SKILL } from './design-skill-guest-flow'
+ import { IRREGULAR_SKILL } from './design-skill-irregular'
++import { PRIVATE_WING_SKILL } from './design-skill-private-wing'
+ import { VILLA_SKILL } from './design-skill-villa'
+@@ -14,2 +16,4 @@ export const SKILL_INDEX: SkillInfo[] = [
+   { name: 'irregular', line: 'designing on angled, rotated or non-rectangular plots' },
++  { name: 'guest-flow', line: 'the majlis, guest entrance, guest toilet and dining so guests never cross the family area' },
++  { name: 'private-wing', line: 'bedrooms, bathrooms and dressing rooms as the quiet wing' },
+ ]
+@@ -18,3 +22,3 @@ export const SKILL_INDEX: SkillInfo[] = [
+ export const SKILL_NAMES = ['villa', 'apartment'] as const
+-const SKILLS: Record<string, string> = { villa: VILLA_SKILL, apartment: APARTMENT_SKILL, irregular: IRREGULAR_SKILL }
++const SKILLS: Record<string, string> = { villa: VILLA_SKILL, apartment: APARTMENT_SKILL, irregular: IRREGULAR_SKILL, 'guest-flow': GUEST_FLOW_SKILL, 'private-wing': PRIVATE_WING_SKILL }
+ 

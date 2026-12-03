@@ -1,0 +1,158 @@
+diff --git a/apps/editor/lib/design-elements.ts b/apps/editor/lib/design-elements.ts
+--- a/apps/editor/lib/design-elements.ts
++++ b/apps/editor/lib/design-elements.ts
+@@ -69,2 +69,16 @@ export function stairShapeFits(layout: 'straight' | 'l' | 'u', w: number, d: num
+ 
++/** agent-dev-97: when NO shape fits a hall of sides w x d, the exact grows that make one fit (for tool errors and step notes).
++ *  The grows are defaults from STAIR_FIT, not code values. */
++export function stairFitHint(w: number, d: number): string {
++  const lo = Math.max(w, d)
++  const hi = Math.min(w, d)
++  const opts: string[] = []
++  if (hi < STAIR_FIT.turnSide) opts.push(`grow the short side to ${STAIR_FIT.turnSide} m (+${(STAIR_FIT.turnSide - hi).toFixed(1)}) for an L`)
++  if (lo < STAIR_FIT.straightRun) opts.push(`grow the long side to ${STAIR_FIT.straightRun} m (+${(STAIR_FIT.straightRun - lo).toFixed(1)}) for a straight flight`)
++  const uW = Math.max(0, STAIR_FIT.uWidth - hi)
++  const uL = Math.max(0, STAIR_FIT.uRun - lo)
++  if (uW > 0 || uL > 0) opts.push([uW > 0 ? `short side +${uW.toFixed(1)}` : '', uL > 0 ? `long side +${uL.toFixed(1)}` : ''].filter(Boolean).join(', ') + ' for a U')
++  return `no stair shape fits ${w.toFixed(1)} x ${d.toFixed(1)} m: ${opts.join('; ')}. Grow the hall with resize_room (the neighbour hands over the strip), or call go_back to zones.`
++}
++
+ /** the code fallback's stair shape for a hall of sides w x d: straight when it is long, U when compact, L when square */
+diff --git a/apps/editor/lib/design-skill-circulation.ts b/apps/editor/lib/design-skill-circulation.ts
+--- a/apps/editor/lib/design-skill-circulation.ts
++++ b/apps/editor/lib/design-skill-circulation.ts
+@@ -12,3 +12,4 @@ THE RULE OF THUMB: every room is reached from a hall or a living room, and no ro
+ - On the upper floor the stair lands in a small landing hall; the upper rooms open from it (the upper-floor skill has the layout).
+-- Check at the end: from the entrance, walk every path in your head. If any room needs passing through another private room, move a door or swap two rooms.
++- A door needs a shared wall of at least 1.2 m (a default, not code): when two rooms should connect, give them a full wall segment, not a corner touch.
++- Check at the end: from the entrance, walk every path in your head. If any room needs passing through another private room, move a door or swap two rooms. The audit walks the same paths and reports any room with no way in.
+ `
+diff --git a/apps/editor/lib/design-skill-kitchen-dining.ts b/apps/editor/lib/design-skill-kitchen-dining.ts
+--- a/apps/editor/lib/design-skill-kitchen-dining.ts
++++ b/apps/editor/lib/design-skill-kitchen-dining.ts
+@@ -8,2 +8,3 @@ THE RULE OF THUMB: the kitchen serves the dining room, and the dining room serve
+ - The kitchen touches the dining room. One door (or a wide opening for an open kitchen) between them, never a path through the majlis.
++- Size is a guardrail: a usual kitchen is 7 to 30 square metres (list_elements has every range). A kitchen that swallows a sixth of the floor is a mistake; leftover area belongs to the living room or the hall, and the audit trims an oversized room back.
+ - The dining room has two reaches: from the majlis side for guests and from the family side for daily meals. It sits between the two zones.
+diff --git a/apps/editor/lib/design-skill-stair-hall.ts b/apps/editor/lib/design-skill-stair-hall.ts
+--- a/apps/editor/lib/design-skill-stair-hall.ts
++++ b/apps/editor/lib/design-skill-stair-hall.ts
+@@ -15,2 +15,3 @@ THE RULE OF THUMB: the stair belongs to the family circulation, near the middle
+ - The space under the lower flight is a free store; the user likes it used.
++- If set_stair_layout says a shape does not fit, its error names the shapes that do fit, or the exact grow that makes one fit: use resize_room on the stair hall, or pick the fitting shape. Never leave a stair hall that fits no shape.
+ - The stair shape is a design choice, never a code rule; the user can change it after the plan is drawn.
+diff --git a/apps/editor/lib/design-skill-upper-floor.ts b/apps/editor/lib/design-skill-upper-floor.ts
+--- a/apps/editor/lib/design-skill-upper-floor.ts
++++ b/apps/editor/lib/design-skill-upper-floor.ts
+@@ -12,2 +12,3 @@ THE RULE OF THUMB: the upper floor is the family's private world. It repeats the
+ - Wet rooms stack over the ground-floor wet rooms (the wet-stacking skill has the details).
++- Cover the whole ground-floor outline: every part of the floor belongs to a room, no black holes between the rooms. Leftover area goes to the landing hall or the family living room, never to a gap. The audit closes small holes by moving a wall and reports the rest.
+ - Keep the rooms inside the ground-floor outline; nothing hangs over the edge.
+diff --git a/apps/editor/lib/design-stairs.selftest.ts b/apps/editor/lib/design-stairs.selftest.ts
+--- a/apps/editor/lib/design-stairs.selftest.ts
++++ b/apps/editor/lib/design-stairs.selftest.ts
+@@ -3,3 +3,3 @@
+ // one L and one U stair are planned for alignment, access and fit. The core part SKIPS under plain node.
+-import { defaultStairShape, ELEMENT_CATALOG, elementCatalogText, STAIR_SHAPES, stairShapeFits } from './design-elements'
++import { defaultStairShape, ELEMENT_CATALOG, elementCatalogText, STAIR_SHAPES, stairFitHint, stairShapeFits } from './design-elements'
+ import { execTool, newState } from './design-tools'
+@@ -23,2 +23,8 @@ async function main() {
+   t('fit: L needs both sides', stairShapeFits('l', 2.6, 2.6) && !stairShapeFits('l', 2.0, 4.0))
++  // agent-dev-97: the resize hint names the exact grow when no shape fits
++  const hint = stairFitHint(2.0, 2.5)
++  t('hint: reports that nothing fits with the hall size', hint.includes('no stair shape fits 2.0 x 2.5 m'), hint)
++  t('hint: names the L grow on the short side', hint.includes('grow the short side to 2.4 m (+0.4) for an L'), hint)
++  t('hint: names the straight grow on the long side', hint.includes('grow the long side to 3.4 m (+0.9) for a straight flight'), hint)
++  t('hint: names the U grow and points to resize_room', hint.includes('for a U') && hint.includes('resize_room'), hint)
+   t('default: long hall is straight', defaultStairShape(1.2, 4.0) === 'straight')
+diff --git a/apps/editor/lib/design-tools.selftest.ts b/apps/editor/lib/design-tools.selftest.ts
+--- a/apps/editor/lib/design-tools.selftest.ts
++++ b/apps/editor/lib/design-tools.selftest.ts
+@@ -214,2 +214,14 @@ async function main() {
+ 
++  // 8b. agent-dev-97: an unknown room kind is refused and points to list_elements
++  {
++    const { ctx } = mkCtx()
++    const g = goodModel()
++    let k = false
++    const st = await runDesign(ctx, async (req) => {
++      if (req.tools.some((t) => t.name === 'propose_rooms') && !k) { k = true; return call('propose_rooms', { rooms: [{ id: 'c', kind: 'cinema', zone: 'mid' }] }) }
++      return g(req)
++    })
++    check('unknown room kinds are refused and point to list_elements', st.level === 'done' && st.messages.some((m) => m.content.includes('unknown kind') && m.content.includes('list_elements')))
++  }
++
+   // 9. angled and concave plots
+diff --git a/apps/editor/lib/design-tools.ts b/apps/editor/lib/design-tools.ts
+--- a/apps/editor/lib/design-tools.ts
++++ b/apps/editor/lib/design-tools.ts
+@@ -15,3 +15,3 @@ import { connectHall } from './design-access'
+ import { auditFloor, auditOff } from './design-audit'
+-import { defaultStairShape, elementCatalogText, stairShapeFits } from './design-elements'
++import { defaultStairShape, ELEMENT_CATALOG, elementCatalogText, stairFitHint, stairShapeFits } from './design-elements'
+ import { SKILL_INDEX, skillCatalogText } from './design-skills'
+@@ -800,2 +800,6 @@ function zoneProblems(st: State, rooms: GRoom[]): string[] {
+ /** agent-dev-95: the geometry audit runs on every verified floor, model path and fallback path alike */
++/** agent-dev-97: the room kinds propose_rooms accepts without asking: the element catalog plus the stair hall.
++ *  A kind the user himself asked for in the brief is always allowed (it arrives through intake). */
++const KNOWN_KINDS = new Set([...ELEMENT_CATALOG.map((e) => e.kind), 'stairs'])
++
+ function auditVerified(st: State, ctx: Ctx): void {
+@@ -809,4 +813,5 @@ function auditVerified(st: State, ctx: Ctx): void {
+ 
+-/** agent-dev-90: the stair hall carries the chosen shape (the model's set_stair_layout wins; otherwise code picks by hall shape) */
+-function applyStairChoice(st: State): void {
++/** agent-dev-90: the stair hall carries the chosen shape (the model's set_stair_layout wins; otherwise code picks by hall shape).
++ *  agent-dev-97: a hall that fits no shape at all is said out loud with the exact grow, never silently drawn wrong. */
++function applyStairChoice(st: State, ctx?: Ctx): void {
+   if (!st.verified) return
+@@ -814,7 +819,9 @@ function applyStairChoice(st: State): void {
+   if (!hall) return
+-  if (st.stairChoice) { hall.stairLayout = st.stairChoice.layout; hall.stairTurn = st.stairChoice.turn; return }
+-  if (hall.stairLayout) return
++  if (st.stairChoice) { hall.stairLayout = st.stairChoice.layout; hall.stairTurn = st.stairChoice.turn }
+   const xs = hall.polygon.map((q) => q[0])
+   const zs = hall.polygon.map((q) => q[1])
+-  hall.stairLayout = defaultStairShape(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs))
++  const w = Math.max(...xs) - Math.min(...xs)
++  const d = Math.max(...zs) - Math.min(...zs)
++  if (!hall.stairLayout) hall.stairLayout = defaultStairShape(w, d)
++  if (ctx && !stairShapeFits(hall.stairLayout, w, d)) ctx.onStep?.({ kind: 'code', what: 'openings', ok: false, note: stairFitHint(w, d) })
+ }
+@@ -929,2 +936,3 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+       const rooms: RoomDef[] = []
++      const briefKinds = new Set((st.brief?.rooms ?? []).map((k) => kindOf(k)))
+       for (const r of list) {
+@@ -934,2 +942,4 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+         if (!zoneIds.has(r.zone)) return bad(`room ${id}: zone "${r.zone}" does not exist. Zones: ${[...zoneIds].join(', ')}.`)
++        const k = kindOf(String(r.kind ?? id))
++        if (!KNOWN_KINDS.has(k) && !briefKinds.has(k)) return bad(`room ${id}: unknown kind "${String(r.kind ?? id)}". Call list_elements to see every element kind with its Arabic name, then use its exact kind. If the user asked for this room by name, it is already in the brief; check the spelling.`)
+         const size = typeof r.size === 'number' || num(r.size) !== undefined && !Number.isNaN(Number(r.size)) ? num(r.size) : ['small', 'medium', 'large'].includes(r.size) ? r.size : undefined
+@@ -1037,3 +1047,3 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+     auditVerified(st, ctx)
+-    applyStairChoice(st)
++    applyStairChoice(st, ctx)
+         // agent-dev-88: clipping to the plot may have dropped a room; put it back before anything renders.
+@@ -1046,3 +1056,3 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+     auditVerified(st, ctx)
+-    applyStairChoice(st)
++    applyStairChoice(st, ctx)
+         if (ctx.autoRender) {
+@@ -1062,3 +1072,3 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+     auditVerified(st, ctx)
+-    applyStairChoice(st)
++    applyStairChoice(st, ctx)
+           ctx.onStep?.({ kind: 'code', what: 'geometry', ok: true, note: 'dimensions snapped to 1 cm by code' })
+@@ -1083,3 +1093,6 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+         const d = Math.max(...zs) - Math.min(...zs)
+-        if (!stairShapeFits(layout, w, d)) return bad(`a ${layout === 'l' ? 'L' : layout === 'u' ? 'U' : 'straight'} stair does not fit this hall (${w.toFixed(1)} x ${d.toFixed(1)} m) with the usual defaults (list_elements has them). Choose another shape or grow the hall.`)
++        if (!stairShapeFits(layout, w, d)) {
++          const fits = (['straight', 'l', 'u'] as const).filter((s) => s !== layout && stairShapeFits(s, w, d))
++          return bad(`a ${layout === 'l' ? 'L' : layout === 'u' ? 'U' : 'straight'} stair does not fit this hall (${w.toFixed(1)} x ${d.toFixed(1)} m) with the usual defaults. ${fits.length ? `It fits: ${fits.join(', ')}.` : stairFitHint(w, d)}`)
++        }
+       }
+@@ -1160,3 +1173,3 @@ function takeOver(st: State, ctx: Ctx, why: string) {
+     auditVerified(st, ctx)
+-    applyStairChoice(st)
++    applyStairChoice(st, ctx)
+     // agent-dev-88: flag rooms far above their usual size (defaults in design-layout.SIZE_RANGE) instead of hiding where the extra area went

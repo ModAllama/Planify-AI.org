@@ -16,7 +16,10 @@ const SIDE_EN: Record<string, string> = { n: 'north', s: 'south', e: 'east', w: 
 export function DesignIntakeCard({ ar, onStart, onSkip }: { ar: boolean; onStart: (facts: string) => void; onSkip: () => void }) {
   const [answers, setAnswers] = useState<IntakeAnswers>(() => loadIntake())
   const hasPlot = plotInfo() !== null
-  const steps = [...(hasPlot ? ['plot'] : []), ...INTAKE_QUESTIONS.map((q) => q.id), 'done']
+  // agent-dev-78: building type first, the plot after the questions (NEXT_PUBLIC_PLANIFY_UI=0 keeps the old order: plot first).
+  const newOrder = process.env.NEXT_PUBLIC_PLANIFY_UI !== '0'
+  const ids = INTAKE_QUESTIONS.map((q) => q.id).filter((id) => !(newOrder && answers.type === 'apartment' && id === 'floors'))
+  const steps = newOrder ? [...ids, ...(hasPlot ? ['plot'] : []), 'done'] : [...(hasPlot ? ['plot'] : []), ...ids, 'done']
   const [i, setI] = useState(0)
   const step = steps[i] as string
   const total = steps.length - 1
@@ -38,7 +41,7 @@ export function DesignIntakeCard({ ar, onStart, onSkip }: { ar: boolean; onStart
         </span>
       </div>
       <div className="mb-3 h-1 overflow-hidden rounded-full bg-border">
-        <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${(Math.min(i + 1, total) / total) * 100}%` }} />
+        <div className="h-full rounded-full bg-[#29A9E1] transition-all" style={{ width: `${(Math.min(i + 1, total) / total) * 100}%` }} />
       </div>
       {step === 'plot' ? (
         <PlotCard ar={ar} />
@@ -48,7 +51,7 @@ export function DesignIntakeCard({ ar, onStart, onSkip }: { ar: boolean; onStart
           <div className="flex flex-wrap gap-2">
             {q.options.map((o) => (
               <button
-                className={`min-w-12 rounded-lg border px-3 py-2 text-sm ${answers[q.id] === o.v ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:bg-accent'}`}
+                className={`min-w-12 rounded-lg border px-3 py-2 text-sm ${answers[q.id] === o.v ? 'border-[#29A9E1] bg-[#29A9E1] text-[#0B0B33]' : 'border-border hover:bg-accent'}`}
                 key={o.v}
                 onClick={() => {
                   setAnswers((cur) => ({ ...cur, [q.id]: o.v }))
@@ -90,13 +93,13 @@ export function DesignIntakeCard({ ar, onStart, onSkip }: { ar: boolean; onStart
           </button>
         ) : null}
         {step === 'plot' ? (
-          <button className="rounded-lg bg-primary px-3 py-1.5 text-primary-foreground" onClick={next} type="button">
+          <button className="rounded-lg bg-[#29A9E1] px-3 py-1.5 font-medium text-[#0B0B33]" onClick={next} type="button">
             {ar ? '\u062a\u0623\u0643\u064a\u062f \u0627\u0644\u0642\u0637\u0639\u0629' : 'Confirm plot'}
           </button>
         ) : null}
         {step === 'done' ? (
           <button
-            className="rounded-lg bg-primary px-3 py-1.5 text-primary-foreground"
+            className="rounded-lg bg-[#29A9E1] px-3 py-1.5 font-medium text-[#0B0B33]"
             onClick={() => {
               saveIntake(answers)
               onStart(factsText())

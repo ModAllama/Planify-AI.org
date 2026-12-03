@@ -1,0 +1,68 @@
+diff --git a/apps/editor/lib/design-skills.selftest.ts b/apps/editor/lib/design-skills.selftest.ts
+--- a/apps/editor/lib/design-skills.selftest.ts
++++ b/apps/editor/lib/design-skills.selftest.ts
+@@ -1,4 +1,4 @@
+ // Self-test for the skill texts. Run: bun run apps/editor/lib/design-skills.selftest.ts
+-import { LEVEL_TOOLS, TOOL_SPECS } from './design-tools'
+-import { loadSkillText, SKILL_NAMES } from './design-skills'
++import { LEVEL_TOOLS, newState, systemFor, TOOL_SPECS } from './design-tools'
++import { loadSkillText, SKILL_INDEX, SKILL_NAMES, skillCatalogText } from './design-skills'
+ 
+@@ -27,2 +27,8 @@ check('irregular skill names the 45 degree default', /45 degrees/.test(irr))
+ check('unknown skill gives null', loadSkillText('castle') === null)
++// agent-dev-91: the library registry
++check('the registry lists every loadable skill', SKILL_INDEX.length >= 3 && SKILL_INDEX.every((x) => loadSkillText(x.name) !== null))
++check('the catalog line names every skill with its one-liner', SKILL_INDEX.every((x) => skillCatalogText().includes(`${x.name} (`) && skillCatalogText().includes(x.line)))
++check('load_skill takes a free name (no enum)', !(TOOL_SPECS.load_skill!.parameters as { properties?: { name?: { enum?: unknown } } }).properties?.name?.enum)
++check('the system prompt shows the whole library', SKILL_INDEX.every((x) => systemFor(newState()).includes(x.name)))
++check('no skill claims code compliance', SKILL_INDEX.every((x) => !/code-compliant|مطابق للكود/.test(loadSkillText(x.name) ?? '')))
+ check('names are case-insensitive', loadSkillText(' Villa ') !== null)
+diff --git a/apps/editor/lib/design-skills.ts b/apps/editor/lib/design-skills.ts
+--- a/apps/editor/lib/design-skills.ts
++++ b/apps/editor/lib/design-skills.ts
+@@ -1,2 +1,4 @@
+-// Skill loader for the design agent (agent-dev-60): the text the model gets after load_skill.
++// Skill library for the design agent (agent-dev-60, registry in agent-dev-91): each skill teaches ONE technique.
++// The system prompt lists every skill with a one-line description, so the model always knows what exists and
++// loads the full text on demand with load_skill. Adding a skill = one new file + one line in SKILL_INDEX.
+ import { APARTMENT_SKILL } from './design-skill-apartment'
+@@ -5,2 +7,12 @@ import { VILLA_SKILL } from './design-skill-villa'
+ 
++export type SkillInfo = { name: string; line: string }
++
++/** every skill the agent can load, with one line saying what it teaches (shown in the system prompt) */
++export const SKILL_INDEX: SkillInfo[] = [
++  { name: 'villa', line: 'the full design method and room conventions for a Saudi family villa' },
++  { name: 'apartment', line: 'the full design method for an apartment' },
++  { name: 'irregular', line: 'designing on angled, rotated or non-rectangular plots' },
++]
++
++/** the full method skills (kept for the older checks); SKILL_INDEX is the whole catalog */
+ export const SKILL_NAMES = ['villa', 'apartment'] as const
+@@ -10 +22,4 @@ const SKILLS: Record<string, string> = { villa: VILLA_SKILL, apartment: APARTMEN
+ export const loadSkillText = (name: string): string | null => SKILLS[name.trim().toLowerCase()] ?? null
++
++/** the catalog line the system prompt shows: name (what it teaches); ... so the model knows every skill exists */
++export const skillCatalogText = (): string => SKILL_INDEX.map((s) => `${s.name} (${s.line})`).join('; ')
+diff --git a/apps/editor/lib/design-tools.ts b/apps/editor/lib/design-tools.ts
+--- a/apps/editor/lib/design-tools.ts
++++ b/apps/editor/lib/design-tools.ts
+@@ -15,2 +15,3 @@ import { connectHall } from './design-access'
+ import { defaultStairShape, elementCatalogText, stairShapeFits } from './design-elements'
++import { SKILL_INDEX, skillCatalogText } from './design-skills'
+ import { area, bbox, checkGeometry, pointInPoly, type GeoError, minAngleFromEnv, geometryReport, type GRoom, intersectionArea, type Pt, repairGeometry, signedArea, simplifyRooms, weldRooms } from './geometry-check'
+@@ -320,3 +321,3 @@ export const TOOL_SPECS: Record<string, ToolSpec> = {
+   },
+-  load_skill: { name: 'load_skill', description: 'Load the design method and room descriptions for a building type (villa, apartment) or the method for an irregular plot (irregular).', parameters: obj({ name: { type: 'string', enum: ['villa', 'apartment', 'irregular'] } }, ['name']) },
++  load_skill: { name: 'load_skill', description: 'Load one skill by name. The library below (EVERYTHING YOU CAN USE) lists every skill with one line on what it teaches; each covers one technique of design or distribution. Load the ones you need, when you need them.', parameters: obj({ name: { type: 'string' } }, ['name']) },
+   list_elements: { name: 'list_elements', description: 'See every element you can place: each room kind with its usual size, WHERE it goes and WHY, and the stair shapes (straight, L, U). Every rule is labeled: preference = the user stated it himself (he may override), guidance = design practice, verified = an official requirement with edition and clause (none loaded today, so never call a plan code-compliant).', parameters: obj({}) },
+@@ -398,3 +399,3 @@ const ALL_TOOLS_LINE = [
+   'Elements (list_elements): every room kind and the stair shapes, with WHERE each goes and WHY; each rule is labeled preference / guidance / verified (none verified today, so never call a plan code-compliant).',
+-  'Skills (load_skill): villa, apartment, irregular (angled or non-rectangular plots). References (list_references, load_reference): real plans drawn by hand; look at them first and follow the closest one for proportion, room order and what touches what, but never copy it. Rooms need not be right-angled unless the checker says so. All sizes and rules in the skills are defaults.',
++  `Skills (load_skill by name; each teaches ONE technique of design or distribution): ${skillCatalogText()}. Load any of them whenever you need it. References (list_references, load_reference): real plans drawn by hand; look at them first and follow the closest one for proportion, room order and what touches what, but never copy it. Rooms need not be right-angled unless the checker says so. All sizes and rules in the skills are defaults.`,
+ ].join('\n')
+@@ -859,3 +860,3 @@ export async function execTool(st: State, call: ToolCall, ctx: Ctx): Promise<Res
+       const text = ctx.loadSkill(name)
+-      if (!text) return bad(`unknown skill "${name}". Use villa, apartment or irregular.`)
++      if (!text) return bad(`unknown skill "${name}". Skills: ${SKILL_INDEX.map((x) => x.name).join(', ')}.`)
+       st.skill = { name, text }

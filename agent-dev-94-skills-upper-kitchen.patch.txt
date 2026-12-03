@@ -1,0 +1,60 @@
+diff --git a/apps/editor/lib/design-skill-kitchen-dining.ts b/apps/editor/lib/design-skill-kitchen-dining.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-skill-kitchen-dining.ts
+@@ -0,0 +1,15 @@
++// Sanad skill: kitchen-dining (agent-dev-94). One technique: the kitchen and the dining room. Plain text, edit freely.
++// Design CONVENTION, not the building code; sizes are defaults, the user can override anything. No backticks or ${.
++
++export const KITCHEN_DINING_SKILL = `KITCHEN AND DINING SKILL
++
++THE RULE OF THUMB: the kitchen serves the dining room, and the dining room serves both the guests and the family.
++
++- The kitchen touches the dining room. One door (or a wide opening for an open kitchen) between them, never a path through the majlis.
++- The dining room has two reaches: from the majlis side for guests and from the family side for daily meals. It sits between the two zones.
++- A bigger villa may add a closed prep kitchen beside the daily kitchen; the prep kitchen takes the smells and the heavy cooking.
++- The kitchen likes an outer wall: a window over the sink and a back door to the side setback or the yard when the plot allows.
++- The store sits off the kitchen; under the stair is the usual second spot.
++- The laundry is near the kitchen on a one-floor house, upstairs next to a bathroom when there is an upper floor (his stated default, overridable).
++- Dining near square reads best (defaults, not code); a very long dining room splits into two awkward ends.
++`
+diff --git a/apps/editor/lib/design-skill-upper-floor.ts b/apps/editor/lib/design-skill-upper-floor.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/editor/lib/design-skill-upper-floor.ts
+@@ -0,0 +1,15 @@
++// Sanad skill: upper-floor (agent-dev-94). One technique: distributing the upper floor. Plain text, edit freely.
++// Design CONVENTION, not the building code; the user can override anything. No backticks or ${.
++
++export const UPPER_FLOOR_SKILL = `UPPER FLOOR SKILL (distributing the upper floor)
++
++THE RULE OF THUMB: the upper floor is the family's private world. It repeats the stair hall exactly where the ground floor has it and stays inside the ground-floor outline.
++
++- Default split (Saudi custom, a default not a code rule, the user can override): bedrooms, most bathrooms, the maid room with a small bathroom beside it, and the laundry go up; majlis, living, kitchen, dining and the driver room stay down. Change it with allocate_floors BEFORE zoning.
++- The stair hall lands in a small landing hall; the upper rooms open from that hall or from the family living room upstairs.
++- A family living room upstairs is the heart of the floor when the brief asks for one; bedrooms hang off it.
++- The master bedroom takes the quietest far corner, with its bathroom and dressing room.
++- Wet rooms stack over the ground-floor wet rooms (the wet-stacking skill has the details).
++- Keep the rooms inside the ground-floor outline; nothing hangs over the edge.
++- The maid room needs a small bathroom beside it up here; on a one-floor house it sits next to the kitchen or laundry instead.
++`
+diff --git a/apps/editor/lib/design-skills.ts b/apps/editor/lib/design-skills.ts
+--- a/apps/editor/lib/design-skills.ts
++++ b/apps/editor/lib/design-skills.ts
+@@ -7,4 +7,6 @@ import { GUEST_FLOW_SKILL } from './design-skill-guest-flow'
+ import { IRREGULAR_SKILL } from './design-skill-irregular'
++import { KITCHEN_DINING_SKILL } from './design-skill-kitchen-dining'
+ import { PRIVATE_WING_SKILL } from './design-skill-private-wing'
+ import { STAIR_HALL_SKILL } from './design-skill-stair-hall'
++import { UPPER_FLOOR_SKILL } from './design-skill-upper-floor'
+ import { WET_STACKING_SKILL } from './design-skill-wet-stacking'
+@@ -24,2 +26,4 @@ export const SKILL_INDEX: SkillInfo[] = [
+   { name: 'circulation', line: 'halls and movement: every room reachable, no room through a room' },
++  { name: 'upper-floor', line: 'distributing the upper floor: the family private world around the landing hall' },
++  { name: 'kitchen-dining', line: 'the kitchen serves the dining room, and the dining room serves guests and family' },
+ ]
+@@ -28,3 +32,3 @@ export const SKILL_INDEX: SkillInfo[] = [
+ export const SKILL_NAMES = ['villa', 'apartment'] as const
+-const SKILLS: Record<string, string> = { villa: VILLA_SKILL, apartment: APARTMENT_SKILL, irregular: IRREGULAR_SKILL, 'guest-flow': GUEST_FLOW_SKILL, 'private-wing': PRIVATE_WING_SKILL, 'wet-stacking': WET_STACKING_SKILL, 'stair-hall': STAIR_HALL_SKILL, circulation: CIRCULATION_SKILL }
++const SKILLS: Record<string, string> = { villa: VILLA_SKILL, apartment: APARTMENT_SKILL, irregular: IRREGULAR_SKILL, 'guest-flow': GUEST_FLOW_SKILL, 'private-wing': PRIVATE_WING_SKILL, 'wet-stacking': WET_STACKING_SKILL, 'stair-hall': STAIR_HALL_SKILL, circulation: CIRCULATION_SKILL, 'upper-floor': UPPER_FLOOR_SKILL, 'kitchen-dining': KITCHEN_DINING_SKILL }
+ 

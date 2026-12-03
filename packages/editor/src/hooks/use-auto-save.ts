@@ -230,7 +230,18 @@ export function useAutoSave({
 
     executeSaveRef.current = executeSave
 
+    // agent-dev-98: NEXT_PUBLIC_PLANIFY_SAVE_DEBUG=1 logs a stack trace the moment the scene shrinks sharply
+    // (a drop of 5+ nodes to at most half), so a wipe like "66 to 3 nodes" shows WHICH call did it. Default off.
+    const saveDebug = typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_PLANIFY_SAVE_DEBUG === '1'
+    let lastDebugNodeCount = Object.keys(useScene.getState().nodes).length
     const unsubscribe = useScene.subscribe((state) => {
+      if (saveDebug) {
+        const now = Object.keys(state.nodes).length
+        if (lastDebugNodeCount - now >= 5 && now * 2 <= lastDebugNodeCount) {
+          console.warn(`[autosave-debug] scene shrank ${lastDebugNodeCount} -> ${now} nodes. Trace of the mutation:`, new Error('shrink trace').stack)
+        }
+        lastDebugNodeCount = now
+      }
       if (isLoadingSceneRef.current) {
         lastNodesSnapshot = JSON.stringify(state.nodes)
         storedNodeCount.trackLoadedGraph(Object.keys(state.nodes).length)
